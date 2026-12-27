@@ -1,0 +1,149 @@
+import AppKit
+import Testing
+@testable import efbr
+
+/// `ECOPUB_SCREENSHOTS=<dir> swift test` renders every window and state offscreen.
+@MainActor
+@Suite struct ScreenshotTests {
+  nonisolated static let directory = ProcessInfo.processInfo.environment["ECOPUB_SCREENSHOTS"]
+
+  @Test(.enabled(if: ScreenshotTests.directory != nil)) func render() async throws {
+    _ = NSApplication.shared
+    let directory = URL(fileURLWithPath: try #require(Self.directory))
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let themes: [(String, NSAppearance.Name)] = [("light", .aqua), ("dark", .darkAqua)]
+    func shot(_ name: String, _ view: () -> NSView) throws {
+      for (theme, appearance) in themes {
+        for scale in [1, 2] {
+          try SnapshotRenderer.png(of: view(), appearance: appearance, scale: CGFloat(scale))
+            .write(to: directory.appendingPathComponent("\(name)-\(theme)@\(scale)x.png"))
+        }
+      }
+    }
+    func content(_ name: String, _ window: NSWindow) throws {
+      let view = try #require(window.contentView)
+      for (theme, appearance) in themes {
+        window.appearance = NSAppearance(named: appearance)
+        for scale in [1, 2] {
+          window.contentView = NSView()
+          try SnapshotRenderer.png(of: view, appearance: appearance, scale: CGFloat(scale))
+            .write(to: directory.appendingPathComponent("\(name)-\(theme)@\(scale)x.png"))
+          window.contentView = view
+        }
+      }
+    }
+
+    try menuBar(to: directory)
+
+    let demo = AppModel(store: MemoryStore(), startPolling: false)
+    await demo.refresh()
+    let mock = account(MockAPI())
+    await mock.refresh()
+    for (name, model) in [("menu-demo", demo), ("menu-account", mock)] {
+      let menu = StatusMenu(model: model, versionTag: sampleInfo.tag)
+      menu.rebuild()
+      try shot(name) {
+        menu.rebuild()
+        return SnapshotRenderer.preview(of: menu)
+      }
+    }
+
+    let defaults = try #require(UserDefaults(suiteName: "efbr-tests-shots"))
+    defer { defaults.removePersistentDomain(forName: "efbr-tests-shots") }
+    let off = AppModel(store: MemoryStore(), startPolling: false, defaults: defaults)
+    off.setEnabled(false)
+    let offMenu = StatusMenu(model: off, versionTag: sampleInfo.tag)
+    try shot("menu-off") {
+      offMenu.rebuild()
+      return SnapshotRenderer.preview(of: offMenu)
+    }
+
+    // The picture of the README, without the candidate suffix.
+    let readme = StatusMenu(model: demo, versionTag: "v0.0.1")
+    readme.rebuild()
+    try SnapshotRenderer.png(of: SnapshotRenderer.preview(of: readme), appearance: .aqua, scale: 2)
+      .write(to: directory.appendingPathComponent("readme-menu@2x.png"))
+
+    for (name, model) in [("settings-empty", demo), ("settings-stored", mock)] {
+      let settings = SettingsWindow(model: model, loginItem: MockLoginItem())
+      settings.reload()
+      try content(name, settings.window)
+    }
+
+    let icon = testIcon()
+    func updater(_ name: String, published: Bool = true, method: UpdateMethod = .standalone("/Users/you/efbr", installerHash: String(repeating: "0", count: 64)),
+                 prepares: Bool = true, run: Bool = false, info: BuildInfo = sampleInfo,
+                 fetch: @escaping () async throws -> (Data, URLResponse)) async throws -> Updater {
+      let updater = Updater(info: info, method: { method }, icon: icon, hasPublishedRelease: published,
+                            fetch: { _ in try await fetch() }, open: { _ in }, prepare: { _ in prepares })
+      updater.render()
+      updater.check()
+      if name != "checking" { _ = await eventually { updater.state != .checking } }
+      if run {
+        updater.runButton.performClick(nil)
+        _ = await eventually { !updater.hint.isHidden }
+      }
+      try content("updates-" + name, updater.window)
+      return updater
+    }
+    struct Offline: Error {}
+    let gated = try await updater("first-release", published: false) { releaseResponse("v0.0.2") }
+    _ = try await updater("checking") {
+      try await Task.sleep(for: .seconds(30))
+      return releaseResponse("v0.0.2")
+    }
+    let stable = BuildInfo(info: ["CFBundleShortVersionString": "0.0.1"])
+    _ = try await updater("current", info: stable) { releaseResponse("v0.0.1") }
+    let available = try await updater("available") { releaseResponse("v0.0.2") }
+    _ = try await updater("available-prefilled", run: true) { releaseResponse("v0.0.2") }
+    _ = try await updater("available-copy", prepares: false, run: true) { releaseResponse("v0.0.2") }
+    _ = try await updater("available-unknown", method: .unknown) { releaseResponse("v0.0.2") }
+    _ = try await updater("failed") { throw Offline() }
+
+    for (name, source) in [("about", gated), ("about-update", available)] {
+      let about = AboutWindow(info: sampleInfo, icon: icon, updater: source)
+      about.render()
+      try content(name, about.window)
+    }
+  }
+
+  /// The status item as `[icon] NN%`, plus one sheet of every state.
+  private func menuBar(to directory: URL) throws {
+    // The last one is switched off.
+    let states: [(level: Int?, isEnabled: Bool)] = [(nil, true), (0, true), (50, true), (100, true), (nil, false)]
+    for (theme, ink, paper) in [("light", NSColor.black, NSColor.white), ("dark", .white, NSColor(white: 0.15, alpha: 1))] {
+      for scale in [1, 2] {
+        let cell: CGFloat = 72
+        let size = NSSize(width: cell * CGFloat(states.count), height: 30)
+        let rep = NSBitmapImageRep(
+          bitmapDataPlanes: nil, pixelsWide: Int(size.width) * scale, pixelsHigh: Int(size.height) * scale,
+          bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+          colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        rep.size = size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        paper.setFill()
+        NSRect(origin: .zero, size: size).fill()
+        for (index, (level, isEnabled)) in states.enumerated() {
+          let x = cell * CGFloat(index) + 6
+          let image = StatusIcon.image(level: level, isEnabled: isEnabled)
+          // Template images are tinted by the menu bar; do the same here.
+          let tinted = NSImage(size: image.size, flipped: false) { rect in
+            image.draw(in: rect)
+            ink.set()
+            rect.fill(using: .sourceIn)
+            return true
+          }
+          tinted.draw(in: NSRect(x: x, y: 4, width: image.size.width, height: image.size.height))
+          StatusIcon.title(level: level).draw(at: NSPoint(x: x + 25, y: 7), withAttributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.menuBarFont(ofSize: 0).pointSize, weight: .regular),
+            .foregroundColor: ink,
+          ])
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        try rep.representation(using: .png, properties: [:])!
+          .write(to: directory.appendingPathComponent("menubar-\(theme)@\(scale)x.png"))
+      }
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "code": "0",
+  "message": "Success",
+  "data": {
+    "soc": 98,
+    "bmsBattSoc": 98.0,
+    "cmsBattSoc": 0.0,
+    "f32ShowSoc": 97.8,
+    "relay2Onoff": 1,
+    "relay3Onoff": 0,
+    "powGetSchuko1": 41.6,
+    "powGetSchuko2": 0.0
+  }
+}

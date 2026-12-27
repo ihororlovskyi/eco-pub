@@ -1,0 +1,254 @@
+import EcoFlowKit
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+final class AppModel {
+  static let enabledKey = "enabled"
+  static let unreadableKeysMessage = "Couldn’t read the keys from Keychain. Showing sample devices."
+
+  /// Switched off, the app reads no device and sends no command.
+  private(set) var isEnabled: Bool
+  private(set) var devices: [DeviceSnapshot] = []
+  private(set) var isDemo: Bool
+  private(set) var isLoading = false
+  private(set) var lastError: String?
+  private(set) var lastUpdated: Date?
+  /// Commands not yet confirmed by a read of the device, by outlet. Their switches wait.
+  private(set) var pending: [String: PendingCommand] = [:]
+  private(set) var hasStoredKeys: Bool
+  private(set) var storedRegion: Region?
+
+  private var api: EcoFlowAPI
+  private(set) var refreshFailed = false
+  /// Bumped when the account changes or the app is switched on or off, so a late answer is dropped.
+  private var generation = 0
+  /// Only the answer to the newest refresh is applied; older ones are stale.
+  private var latestRefresh = 0
+  private var refreshesRunning = 0
+  /// Running reads and commands, cancelled together with `generation`.
+  private var reads: [Int: Task<[DeviceSnapshot], Error>] = [:]
+  private var commands: [String: Task<Void, Error>] = [:]
+  private let store: CredentialStore
+  private let defaults: UserDefaults
+  private let makeClient: (Credentials) -> EcoFlowAPI
+  private let settleDelay: Duration?
+  private var pollTask: Task<Void, Never>?
+
+  /// Reads the store once: every further read of the Keychain item may prompt the user.
+  init(
+    store: CredentialStore,
+    forceDemo: Bool = false,
+    startPolling: Bool = true,
+    settleDelay: Duration? = nil,
+    defaults: UserDefaults = .standard,
+    makeClient: @escaping (Credentials) -> EcoFlowAPI = { OpenAPIClient(credentials: $0) }
+  ) {
+    self.store = store
+    self.makeClient = makeClient
+    self.settleDelay = settleDelay
+    self.defaults = defaults
+    isEnabled = defaults.object(forKey: Self.enabledKey) as? Bool ?? true
+    let stored = forceDemo ? .none : store.read()
+    if case .found(let credentials) = stored {
+      api = makeClient(credentials)
+      isDemo = false
+      hasStoredKeys = true
+      storedRegion = credentials.region
+    } else {
+      api = DemoAPI()
+      isDemo = true
+      hasStoredKeys = stored == .unreadable
+      if stored == .unreadable { lastError = Self.unreadableKeysMessage }
+    }
+    if startPolling { startPollingLoop() }
+  }
+
+  struct PendingCommand: Equatable {
+    /// What the switch shows until the device is read again.
+    var isOn: Bool
+    /// The first refresh that may contradict it. Older ones do not know about the command.
+    var confirmingRefresh = Int.max
+  }
+
+  /// The lowest level among the connected batteries, or nil when there is no real reading.
+  /// Sample data and the readings of a failed refresh never count.
+  var menuBarLevel: Int? {
+    guard !isDemo, !refreshFailed else { return nil }
+    let online = devices.filter(\.online)
+    // A connected battery without a reading may be the lowest one.
+    guard !online.contains(where: { $0.sn.hasPrefix("BK") && $0.batteryPercent == nil }) else { return nil }
+    return online.compactMap(\.batteryPercent).min().map { Int($0.rounded()) }
+  }
+
+  func setEnabled(_ enabled: Bool) {
+    guard enabled != isEnabled else { return }
+    defaults.set(enabled, forKey: Self.enabledKey)
+    isEnabled = enabled
+    dropReadings()
+    if lastError != Self.unreadableKeysMessage { lastError = nil }
+    if enabled { Task { await refresh() } }
+  }
+
+  func refresh() async {
+    guard isEnabled else { return }
+    latestRefresh += 1
+    let request = latestRefresh
+    refreshesRunning += 1
+    isLoading = true
+    defer {
+      refreshesRunning -= 1
+      isLoading = refreshesRunning > 0
+    }
+    // Forgotten or replaced keys must not be used for one more request: a cancelled task
+    // makes no further calls, and URLSession sends nothing from it.
+    let client = api
+    let read = Task { try await client.snapshots() }
+    reads[request] = read
+    defer { reads[request] = nil }
+    do {
+      let snapshots = try await read.value
+      guard request == latestRefresh else { return }
+      devices = snapshots
+      for (key, command) in pending where request < command.confirmingRefresh {
+        setOutletState(key: key, isOn: command.isOn)
+      }
+      lastUpdated = Date()
+      refreshFailed = false
+      release(confirmedBy: request)
+      // Keep the Keychain warning visible while the sample devices stand in.
+      if lastError != Self.unreadableKeysMessage { lastError = nil }
+    } catch {
+      guard request == latestRefresh else { return }
+      refreshFailed = true
+      lastError = error.localizedDescription
+      release(confirmedBy: request)
+    }
+  }
+
+  /// The account a click belongs to; the command runs a moment after it.
+  var account: Int { generation }
+
+  /// `device` and `outlet` are what the user saw. Nothing is sent once that no longer holds.
+  func toggle(_ device: DeviceSnapshot, _ outlet: Outlet, account: Int? = nil) async {
+    let key = pendingKey(device, outlet)
+    let current = generation
+    // After a failed read the shown state may be old, so switching from it is not safe.
+    guard account ?? current == current, !refreshFailed, pending[key] == nil,
+          let now = devices.first(where: { $0.sn == device.sn }), now.online,
+          now.outlets.first(where: { $0.id == outlet.id })?.isOn == outlet.isOn else { return }
+    let target = !outlet.isOn
+    pending[key] = PendingCommand(isOn: target)
+    setOutletState(key: key, isOn: target)
+
+    // A command still waiting for the network must not leave after the app is switched off.
+    let client = api
+    let command = Task {
+      try Task.checkCancellation()
+      try await client.setOutlet(sn: device.sn, kind: device.kind, outlet: outlet.id, on: target)
+    }
+    commands[key] = command
+    var failure: String?
+    do {
+      try await command.value
+    } catch {
+      failure = "\(device.name) \(outlet.id.title): \(error.localizedDescription)"
+    }
+    guard current == generation else { return }
+    commands[key] = nil
+    if let failure {
+      // A lost answer does not say whether the relay switched: show the last known state
+      // and keep the switch blocked until the device has been read.
+      pending[key]?.isOn = outlet.isOn
+      setOutletState(key: key, isOn: outlet.isOn)
+      lastError = failure
+    }
+    // The cloud reports the new relay state a moment after the command.
+    try? await Task.sleep(for: settleDelay ?? .seconds(isDemo ? 0.2 : 3))
+    guard current == generation else { return }
+    // Should this refresh fail, the acknowledged state stays on screen.
+    if failure == nil { setOutletState(key: key, isOn: target) }
+    pending[key]?.confirmingRefresh = latestRefresh + 1
+    await refresh()
+    if let failure, current == generation { lastError = failure }
+  }
+
+  func isPending(_ device: DeviceSnapshot, _ outlet: Outlet) -> Bool {
+    pending[pendingKey(device, outlet)] != nil
+  }
+
+  /// Returns false when the keys could not be stored; nothing changes then.
+  /// The new account is read in the background, so the form never waits for the network.
+  @discardableResult
+  func saveKeys(accessKey: String, secretKey: String, region: Region) -> Bool {
+    let credentials = Credentials(
+      accessKey: accessKey.trimmingCharacters(in: .whitespacesAndNewlines),
+      secretKey: secretKey.trimmingCharacters(in: .whitespacesAndNewlines),
+      region: region
+    )
+    guard !credentials.accessKey.isEmpty, !credentials.secretKey.isEmpty, store.save(credentials) else {
+      return false
+    }
+    hasStoredKeys = true
+    storedRegion = region
+    switchAccount(to: makeClient(credentials), demo: false)
+    Task { await refresh() }
+    return true
+  }
+
+  /// Returns false when the keys are still stored; nothing changes then.
+  @discardableResult
+  func forgetKeys() -> Bool {
+    guard store.remove() else { return false }
+    hasStoredKeys = false
+    storedRegion = nil
+    switchAccount(to: DemoAPI(), demo: true)
+    Task { await refresh() }
+    return true
+  }
+
+  private func switchAccount(to client: EcoFlowAPI, demo: Bool) {
+    dropReadings()
+    api = client
+    isDemo = demo
+    lastError = nil
+  }
+
+  private func dropReadings() {
+    generation += 1
+    latestRefresh += 1
+    for read in reads.values { read.cancel() }
+    for command in commands.values { command.cancel() }
+    commands = [:]
+    devices = []
+    pending = [:]
+    lastUpdated = nil
+    refreshFailed = false
+  }
+
+  private func pendingKey(_ device: DeviceSnapshot, _ outlet: Outlet) -> String {
+    "\(device.sn)/\(outlet.id.rawValue)"
+  }
+
+  private func release(confirmedBy request: Int) {
+    pending = pending.filter { request < $0.value.confirmingRefresh }
+  }
+
+  private func setOutletState(key: String, isOn: Bool) {
+    for d in devices.indices {
+      for o in devices[d].outlets.indices where pendingKey(devices[d], devices[d].outlets[o]) == key {
+        devices[d].outlets[o].isOn = isOn
+      }
+    }
+  }
+
+  private func startPollingLoop() {
+    pollTask = Task { [weak self] in
+      while !Task.isCancelled {
+        await self?.refresh()
+        try? await Task.sleep(for: .seconds(60))
+      }
+    }
+  }
+}

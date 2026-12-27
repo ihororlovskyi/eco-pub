@@ -1,0 +1,17 @@
+{
+  "code": "0",
+  "message": "Success",
+  "data": {
+    "2_1.switchSta": 1,
+    "2_1.temp": 31,
+    "2_1.freq": 50,
+    "2_1.current": 1530,
+    "2_1.maxCur": 100,
+    "2_1.watts": 3525,
+    "2_1.brightness": 1023,
+    "2_1.volt": 230,
+    "2_1.errCode": 0,
+    "2_1.warnCode": 0
+  },
+  "tid": ""
+}

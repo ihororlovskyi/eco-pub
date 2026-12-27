@@ -1,0 +1,25 @@
+{
+  "code": "0",
+  "message": "Success",
+  "data": [
+    {
+      "sn": "BK11TEST00000001",
+      "deviceName": "STREAM Ultra",
+      "online": 1
+    },
+    {
+      "sn": "BK21TEST00000002",
+      "deviceName": "STREAM Pro",
+      "online": 1
+    },
+    {
+      "sn": "HW52TEST00000003",
+      "deviceName": "Smart Plug",
+      "online": 1
+    },
+    {
+      "sn": "DCTEST0000000004",
+      "online": 0
+    }
+  ]
+}

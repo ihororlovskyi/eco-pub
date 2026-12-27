@@ -1,0 +1,23 @@
+{
+  "code": "0",
+  "message": "Success",
+  "data": {
+    "feedGridMode": 1,
+    "gridConnectionPower": -1064.9087,
+    "relay3Onoff": false,
+    "powGetPvSum": 0.0,
+    "energyStrategyOperateMode.operateIntelligentScheduleModeOpen": false,
+    "powGetSysGrid": 1664.9087,
+    "powGetSysLoad": 600.0,
+    "energyStrategyOperateMode.operateSelfPoweredOpen": true,
+    "backupReverseSoc": 64,
+    "cmsBattSoc": 33.0,
+    "quota_cloud_ts": "2025-09-25 20:13:46",
+    "powGetBpCms": 1064.9087,
+    "relay2Onoff": true,
+    "cmsMaxChgSoc": 95,
+    "cmsMinDsgSoc": 0
+  },
+  "eagleEyeTraceId": "",
+  "tid": ""
+}
