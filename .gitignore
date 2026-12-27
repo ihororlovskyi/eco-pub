@@ -1,4 +1,5 @@
 .DS_Store
+*.local*
 
 # SwiftPM and Xcode
 .build/
@@ -8,12 +9,10 @@ DerivedData/
 *.xcodeproj/
 xcuserdata/
 
-# Local research material and agent files
+# Local research material and agent tools
 /examples/
 /.agents/
 /.claude/
-AGENTS.md
-CLAUDE.md
 
 # Never commit credentials
 .env
