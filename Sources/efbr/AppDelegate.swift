@@ -64,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       info: info,
       method: {
         .detect(bundlePath: Bundle.main.bundlePath, sourceDirectory: info.sourceDirectory,
-                installerHash: info.installerHash)
+                installerHash: info.installerHash, publishedVersion: info.isPublished ? info.version : nil)
       },
       icon: icon)
     about = AboutWindow(info: info, icon: icon, updater: updater)
@@ -89,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         StatusIcon.apply(level: model.menuBarLevel, isEnabled: model.isEnabled, to: button)
       }
       settings.showEnabled()
+      settings.showDevices()
       statusMenu.rebuild()
     } onChange: { [weak self] in
       Task { @MainActor in self?.observeModel() }

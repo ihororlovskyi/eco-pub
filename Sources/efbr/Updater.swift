@@ -120,8 +120,8 @@ final class Updater: NSObject {
 
   @objc private func viewRelease() {
     guard let tag = availableTag else { return }
-    // Never open a URL supplied by the response.
-    open(Project.releases.appendingPathComponent("tag").appendingPathComponent(tag))
+    // Never open a URL supplied by the response. The tags have no `v`.
+    open(Project.releases.appendingPathComponent("tag").appendingPathComponent(String(tag.dropFirst())))
   }
 
   /// Only places the command at the prompt. The user starts it with Return.
@@ -242,7 +242,7 @@ final class Updater: NSObject {
       switch failure {
       case .offline: detail = "Couldn’t reach GitHub. Check your internet connection."
       case .limited: detail = "GitHub is limiting requests from this network. Try again later."
-      case .notFound: detail = "GitHub shows no release. The repository may be private."
+      case .notFound: detail = "GitHub shows no release. Try again later."
       case .response: detail = "GitHub sent an unexpected answer. Try again later."
       case .version: detail = "EcoPub could not read its own version. Reinstall the app."
       }

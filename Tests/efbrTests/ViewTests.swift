@@ -155,14 +155,165 @@ import Testing
     let on = Outlet(id: .ac1, isOn: true, watts: 200)
     var device = DeviceSnapshot(sn: "BK11", name: "a", online: true, kind: .streamWithTwoOutlets,
                                 batteryPercent: 51, outlets: [on, Outlet(id: .ac2, isOn: true, watts: 40)])
-    #expect(StatusMenu.reading(for: device) == "51%")
+    // The charge belongs to the whole system, so the row of one battery does not show it.
+    #expect(StatusMenu.reading(for: device).isEmpty)
     #expect(StatusMenu.problem(of: device) == nil)
+    var station = DeviceSnapshot(sn: "R331", name: "b", online: true, kind: .powerStation, batteryPercent: 99, outlets: [])
+    #expect(StatusMenu.reading(for: station) == "99%")
+    station.outputWatts = 92
+    #expect(StatusMenu.reading(for: station) == "99% · 92 W out")
+    station.batteryPercent = nil
+    #expect(StatusMenu.reading(for: station) == "92 W out" && StatusMenu.problem(of: station) == "no data")
+    device.isUnsupported = true
+    #expect(StatusMenu.problem(of: device) == "not available in API")
     device.online = false
     #expect(StatusMenu.problem(of: device) == "offline")
   }
 }
 
 @MainActor private var retained: [StatusMenu] = []
+
+@MainActor
+@Suite struct HiddenDeviceTests {
+  private func names(_ model: AppModel) -> [String] {
+    _ = NSApplication.shared
+    let status = StatusMenu(model: model, versionTag: nil)
+    status.rebuild()
+    return status.menu.items.filter { $0.view is DeviceRowView }.compactMap { $0.accessibilityLabel() }
+  }
+
+  private func form(_ model: AppModel) -> SettingsWindow {
+    let form = SettingsWindow(model: model, loginItem: MockLoginItem())
+    form.reload()
+    return form
+  }
+
+  @Test func checkboxHidesTheDeviceAndItsCharge() async throws {
+    try await withDefaults("hide") { defaults in
+      let api = MockAPI(), model = account(api, defaults: defaults)
+      await model.refresh()
+      let form = form(model)
+      #expect(form.deviceBoxes.map { $0.accessibilityLabel() } == ["Show STREAM 0", "Show STREAM 1", "Show STREAM 2"])
+      #expect(form.deviceBoxes.allSatisfy { $0.state == .on })
+      form.deviceBoxes[1].performClick(nil)
+      #expect(names(model) == ["STREAM 0", "STREAM 2"])
+      #expect(model.menuBarLevel == 76)
+      // The choice survives a refresh and a restart, and a hidden device can be brought back.
+      await model.refresh()
+      #expect(names(model) == ["STREAM 0", "STREAM 2"])
+      let next = account(api, defaults: defaults)
+      await next.refresh()
+      let reopened = self.form(next)
+      #expect(reopened.deviceBoxes.map(\.state) == [.on, .off, .on])
+      reopened.deviceBoxes[1].performClick(nil)
+      #expect(names(next).count == 3 && next.menuBarLevel == 51)
+    }
+  }
+
+  @Test func hiddenMainDeviceStillGivesTheCharge() async throws {
+    try await withDefaults("main") { defaults in
+      let api = MockAPI(levels: [(0, true), (99, true)])
+      await api.setMain("BK11MOCK1")
+      let model = account(api, defaults: defaults)
+      model.setHidden(true, sn: "BK11MOCK1")
+      await model.refresh()
+      #expect(names(model) == ["STREAM 0"])
+      #expect(model.menuBarLevel == 99)
+    }
+  }
+
+  @Test func serialNumbersAreNotWrittenToTheSettings() async throws {
+    try await withDefaults("sn") { defaults in
+      account(MockAPI(), defaults: defaults).setHidden(true, sn: "BK11MOCK1")
+      let stored = try #require(defaults.stringArray(forKey: AppModel.hiddenKey))
+      #expect(stored.count == 1 && !stored[0].contains("BK11MOCK1"))
+    }
+  }
+
+  @Test func menuSaysThatEverythingIsHidden() async throws {
+    try await withDefaults("all") { defaults in
+      let model = account(MockAPI(), defaults: defaults)
+      await model.refresh()
+      for device in model.devices { model.setHidden(true, sn: device.sn) }
+      #expect(names(model).isEmpty && model.menuBarLevel == nil)
+      let status = StatusMenu(model: model, versionTag: nil)
+      status.rebuild()
+      let notes = status.menu.items.compactMap { ($0.view as? MenuRowView)?.stack?.arrangedSubviews.first as? NSTextField }
+      #expect(notes.contains { $0.stringValue.hasPrefix("All devices are hidden") })
+    }
+  }
+
+  /// A power station in use must not pass for the charge of the STREAM system.
+  @Test func powerStationReachesTheMenuBarOnlyWithoutSTREAM() async throws {
+    try await withDefaults("station") { defaults in
+      let api = MockAPI(levels: [(76, true)])
+      await api.addStation(20)
+      let model = account(api, defaults: defaults)
+      await model.refresh()
+      #expect(names(model) == ["STREAM 0", "Garage"])
+      #expect(model.menuBarLevel == 76)
+      model.setHidden(true, sn: "BK11MOCK0")
+      #expect(model.menuBarLevel == 20)
+      // A connected station that could not be read may be the lowest one.
+      await api.failQuotas("R331MOCK0")
+      await model.refresh()
+      #expect(model.menuBarLevel == nil)
+      #expect(model.devices.first { $0.sn == "R331MOCK0" }?.kind == .powerStation)
+    }
+  }
+
+  /// Without a model only its values tell a power station, so an unread device may be one.
+  @Test func unreadUnknownDeviceHidesTheChargeOfTheOthers() async throws {
+    try await withDefaults("unknown") { defaults in
+      let api = MockAPI(levels: [(76, true)])
+      await api.addStation(20, product: nil)
+      await api.addStation(60)
+      let model = account(api, defaults: defaults)
+      model.setHidden(true, sn: "BK11MOCK0")
+      await model.refresh()
+      #expect(model.menuBarLevel == 20)
+      await api.failQuotas("R331MOCK0")
+      await model.refresh()
+      #expect(model.menuBarLevel == nil)
+      // Beside a STREAM battery the menu bar does not count it.
+      model.setHidden(false, sn: "BK11MOCK0")
+      #expect(model.menuBarLevel == 76)
+    }
+  }
+
+  @Test func listFollowsTheReadings() async throws {
+    try await withDefaults("list") { defaults in
+      let api = MockAPI(), model = account(api, defaults: defaults)
+      let form = form(model)
+      #expect(form.deviceBoxes.isEmpty && form.devicesNote.stringValue.hasPrefix("Your devices appear here"))
+      let empty = form.window.frame.height
+      await model.refresh()
+      form.showDevices()
+      #expect(form.deviceBoxes.count == 3 && form.window.frame.height > empty)
+      // An unchanged list keeps its rows, and with them the keyboard focus.
+      let first = form.deviceBoxes[0]
+      await model.refresh()
+      form.showDevices()
+      #expect(form.deviceBoxes[0] === first)
+      await api.addStation(20)
+      await model.refresh()
+      form.showDevices()
+      #expect(form.deviceBoxes.count == 4)
+    }
+  }
+
+  @Test func longListScrolls() async throws {
+    try await withDefaults("long") { defaults in
+      @MainActor func height(_ count: Int) async -> CGFloat {
+        let model = account(MockAPI(levels: Array(repeating: (50, true), count: count)), defaults: defaults)
+        await model.refresh()
+        return form(model).window.frame.height
+      }
+      let nine = await height(9), ten = await height(10), three = await height(3)
+      #expect(nine == ten && three < nine)
+    }
+  }
+}
 
 @MainActor
 @Suite struct SettingsTests {

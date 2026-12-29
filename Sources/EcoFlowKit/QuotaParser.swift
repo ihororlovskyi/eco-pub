@@ -4,21 +4,25 @@ import Foundation
 public enum QuotaParser {
   /// Classifies by the quota keys first (device names are user-editable),
   /// then by the serial number prefix.
-  public static func kind(sn: String, quotas: [String: JSONValue]) -> DeviceKind {
+  public static func kind(sn: String, product: String? = nil, quotas: [String: JSONValue]) -> DeviceKind {
     if quotas["2_1.switchSta"] != nil { return .smartPlug }
+    if sn.hasPrefix("BK01") { return .streamMicroinverter }
     if quotas["relay3Onoff"] != nil { return .streamWithTwoOutlets }
-    // The documented two-outlet serial: an answer without relay3 must not hide AC1.
-    if sn.hasPrefix("BK11"), quotas["relay2Onoff"] != nil { return .streamWithTwoOutlets }
+    // The known two-outlet serials: an answer without relay3 must not hide AC1.
+    if sn.hasPrefix("BK11") || sn.hasPrefix("BK12"), quotas["relay2Onoff"] != nil { return .streamWithTwoOutlets }
     if sn.hasPrefix("BK41") { return quotas["relay2Onoff"] != nil ? .streamWithOneOutlet : .streamOther }
     if sn.hasPrefix("HW52") { return .smartPlug }
     if sn.hasPrefix("BK") { return .streamOther }
+    // The model also tells a power station whose values could not be read.
+    if quotas["pd.soc"] != nil || ["DELTA", "RIVER"].contains(where: { product?.hasPrefix($0) == true }) { return .powerStation }
     return .other
   }
 
+  /// The charge of a STREAM battery is not known here: it comes from the main device of the system.
   public static func snapshot(device: DeviceListItem, quotas: [String: JSONValue]) -> DeviceSnapshot {
-    let kind = kind(sn: device.sn, quotas: quotas)
+    let kind = kind(sn: device.sn, product: device.productName, quotas: quotas)
     var outlets: [Outlet] = []
-    var battery: Double?
+    var charge: Double?, output: Double?
 
     // An outlet without a reported relay state is left out: unknown is not Off.
     func add(_ id: OutletID, _ key: String, watts: Double?) {
@@ -27,7 +31,6 @@ public enum QuotaParser {
 
     switch kind {
     case .streamWithTwoOutlets, .streamWithOneOutlet, .streamOther:
-      battery = streamBattery(quotas)
       if kind == .streamWithTwoOutlets {
         add(.ac1, "relay2Onoff", watts: quotas["powGetSchuko1"]?.double)
         add(.ac2, "relay3Onoff", watts: quotas["powGetSchuko2"]?.double)
@@ -37,25 +40,27 @@ public enum QuotaParser {
     case .smartPlug:
       // 2_1.watts is reported in 0.1 W.
       add(.plug, "2_1.switchSta", watts: quotas["2_1.watts"]?.double.map { $0 / 10 })
-    case .other:
+    case .powerStation:
+      charge = level(quotas["pd.soc"])
+      output = quotas["pd.wattsOutSum"]?.double.flatMap { (0...100_000).contains($0) ? $0 : nil }
+    case .streamMicroinverter, .other:
       break
     }
 
-    return DeviceSnapshot(sn: device.sn, name: device.name, online: device.online, kind: kind, batteryPercent: battery, outlets: outlets)
+    var snapshot = DeviceSnapshot(sn: device.sn, name: device.name, online: device.online, kind: kind, batteryPercent: charge, outlets: outlets)
+    snapshot.outputWatts = output
+    return snapshot
   }
 
-  /// STREAM Pro fills `cmsBattSoc`; STREAM Ultra may report 0 there and the real value in `soc`.
-  static func streamBattery(_ q: [String: JSONValue]) -> Double? {
-    let keys = ["soc", "bmsBattSoc", "cmsBattSoc", "f32ShowSoc"]
+  /// The charge of the whole STREAM system. Only the answer of its main device counts:
+  /// the other devices send 0 here whatever the charge is.
+  static func systemLevel(_ q: [String: JSONValue]) -> Double? { level(q["cmsBattSoc"]) }
+
+  private static func level(_ value: JSONValue?) -> Double? {
     // A flag is not a level, although it reads as 0 or 1 elsewhere.
-    let values: [Double] = keys.compactMap {
-      if case .bool = q[$0] { return nil }
-      return q[$0]?.double
-    }
+    if case .bool = value { return nil }
     // Above 100 is not a charge level; a float may overshoot a full battery slightly.
-    if let level = values.first(where: { $0 > 0 && $0 <= 100.5 }) { return min(level, 100) }
-    // Nothing above zero: a reported zero is still a reading.
-    if values.contains(0) { return 0 }
-    return nil
+    guard let level = value?.double, level >= 0, level <= 100.5 else { return nil }
+    return min(level, 100)
   }
 }

@@ -43,7 +43,7 @@ import Testing
     let found = { (_: String) -> Data? in Data("installer".utf8) }
     func detect(_ bundle: String = app, _ directory: String? = "/Users/a/efbr", hash: String? = hash,
                 contents: (String) -> Data? = found) -> UpdateMethod {
-      UpdateMethod.detect(bundlePath: bundle, sourceDirectory: directory, installerHash: hash, contents: contents)
+      UpdateMethod.detect(bundlePath: bundle, sourceDirectory: directory, installerHash: hash, publishedVersion: nil, contents: contents)
     }
     #expect(detect().command
       == "(cd '/Users/a/efbr' && echo '\(hash)  install.sh' | shasum -a 256 -c - && sh install.sh update)")
@@ -54,6 +54,26 @@ import Testing
     #expect(detect(hash: nil) == .unknown)
     #expect(detect(contents: { _ in nil }) == .unknown)
     #expect(detect(contents: { _ in Data("another script".utf8) }) == .unknown)
+  }
+
+  @Test func onlyAPublishedBuildInTheCaskroomGetsTheHomebrewCommand() {
+    func detect(_ version: String?, in bundle: String = "/Applications/EcoPub.app", folder: String) -> UpdateMethod {
+      UpdateMethod.detect(bundlePath: bundle, sourceDirectory: nil, installerHash: nil, publishedVersion: version,
+                          exists: { $0 == folder })
+    }
+    let folder = "/opt/homebrew/Caskroom/eco-pub/0.0.1"
+    #expect(detect("0.0.1", folder: folder).command == "brew update && brew upgrade --cask eco-pub")
+    // Left from another version, a local build, a candidate, another place, a made-up version.
+    #expect(detect("0.0.2", folder: folder) == .unknown)
+    #expect(detect(nil, folder: folder) == .unknown)
+    #expect(detect("0.0.1-rc1", folder: folder + "-rc1") == .unknown)
+    #expect(detect("0.0.1", in: "/tmp/EcoPub.app", folder: folder) == .unknown)
+    #expect(detect("..", folder: "/opt/homebrew/Caskroom/eco-pub/..") == .unknown)
+  }
+
+  @Test func onlyTheReleaseStampMeansPublished() {
+    #expect(BuildInfo(info: ["AppPublished": "yes"]).isPublished)
+    #expect(!sampleInfo.isPublished)
   }
 
   @Test func quotesTheDirectory() {
@@ -116,7 +136,6 @@ import Testing
   }
 
   @Test func beforeTheFirstReleaseNothingIsAsked() async {
-    #expect(!Project.hasPublishedRelease)
     let calls = Calls()
     let updater = updater(published: false, calls: calls)
     updater.render()
@@ -139,11 +158,11 @@ import Testing
 
   @Test func newerReleaseIsOfferedToACandidate() async {
     let calls = Calls()
-    let updater = updater(calls: calls, response: { releaseResponse("v0.0.1") })
+    let updater = updater(calls: calls, response: { releaseResponse("0.0.1") })
     #expect(await checked(updater) == .available("v0.0.1"))
     #expect(updater.details.stringValue == "EcoPub v0.0.1 is available.")
     updater.releaseButton.performClick(nil)
-    #expect(calls.opened.map(\.absoluteString) == ["https://github.com/ihororlovskyi/eco-pub/releases/tag/v0.0.1"])
+    #expect(calls.opened.map(\.absoluteString) == ["https://github.com/ihororlovskyi/eco-pub/releases/tag/0.0.1"])
   }
 
   @Test func olderReleaseIsNotOffered() async {

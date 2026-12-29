@@ -6,6 +6,10 @@ import EcoFlowKit
 final class SettingsWindow: NSObject, NSTextFieldDelegate {
   private static let width: CGFloat = 440
   private static let fieldWidth: CGFloat = 230
+  private static let deviceRowHeight: CGFloat = 28
+  private static let deviceListInset: CGFloat = 6
+  /// A longer list scrolls; the half row shows that there is more.
+  private static let visibleDeviceRows: CGFloat = 8.5
 
   private let model: AppModel
   private let loginItem: LoginItem
@@ -20,7 +24,18 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
   private(set) lazy var saveButton = Views.button("Save", self, #selector(save))
   private(set) lazy var loginNote = Views.paragraph("", width: Self.width - 28, alignment: .left)
   private(set) lazy var keysNote = Views.paragraph("", width: Self.width - 28, alignment: .left)
+  private(set) lazy var devicesNote = Views.paragraph("", width: Self.width - 28, alignment: .left)
+  /// One checkbox for each device; its identifier is the serial number.
+  private(set) var deviceBoxes: [NSButton] = []
+  private let deviceList = FlippedStackView()
+  private let deviceScroll = NSScrollView()
+  private lazy var deviceHeight = deviceScroll.heightAnchor.constraint(equalToConstant: 0)
+  private var listedDevices: [ListedDevice]?
   private(set) lazy var window: NSWindow = makeWindow()
+
+  private struct ListedDevice: Equatable {
+    let sn: String, name: String
+  }
 
   init(model: AppModel, loginItem: LoginItem) {
     self.model = model
@@ -48,8 +63,45 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
     keysNote.textColor = .secondaryLabelColor
     updateSave()
     showEnabled()
+    showDevices()
     reloadLogin()
     Views.fit(window)
+  }
+
+  /// Follows the readings. The rows are made again only when the devices change, so a refresh
+  /// takes neither the focus nor the scroll position.
+  func showDevices() {
+    let devices = model.devices
+    let listed = devices.map { ListedDevice(sn: $0.sn, name: $0.name) }
+    if listed != listedDevices {
+      listedDevices = listed
+      deviceBoxes = devices.map { device in
+        let box = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggleDevice))
+        box.identifier = NSUserInterfaceItemIdentifier(device.sn)
+        box.setAccessibilityLabel("Show \(device.name)")
+        return box
+      }
+      let rows = zip(devices, deviceBoxes).map { device, box in
+        let name = Views.label(device.name)
+        name.lineBreakMode = .byTruncatingTail
+        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return row(name, box, height: Self.deviceRowHeight)
+      }
+      deviceList.setViews(rows, in: .top)
+      for row in rows { row.widthAnchor.constraint(equalTo: deviceList.widthAnchor).isActive = true }
+      deviceHeight.constant = min(CGFloat(rows.count), Self.visibleDeviceRows) * Self.deviceRowHeight + Self.deviceListInset
+      deviceScroll.isHidden = rows.isEmpty
+      devicesNote.stringValue = rows.isEmpty
+        ? "Your devices appear here after EcoPub has read them."
+        : "A device switched off here is left out of the menu and of the charge in the menu bar."
+      if isBuilt { Views.fit(window) }
+    }
+    for (device, box) in zip(devices, deviceBoxes) { box.state = model.isHidden(device) ? .off : .on }
+  }
+
+  @objc private func toggleDevice(_ sender: NSButton) {
+    guard let sn = sender.identifier?.rawValue else { return }
+    model.setHidden(sender.state == .off, sn: sn)
   }
 
   /// The menu can switch it too, also while this window is open.
@@ -113,8 +165,24 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
     }
   }
 
+  private var isBuilt = false
+
   private func makeWindow() -> NSWindow {
     let window = Views.window(title: "EcoPub Settings")
+    deviceList.orientation = .vertical
+    deviceList.spacing = 0
+    deviceList.edgeInsets = NSEdgeInsets(top: Self.deviceListInset, left: 0, bottom: 0, right: 0)
+    deviceList.translatesAutoresizingMaskIntoConstraints = false
+    deviceScroll.drawsBackground = false
+    deviceScroll.hasVerticalScroller = true
+    deviceScroll.autohidesScrollers = true
+    deviceScroll.documentView = deviceList
+    NSLayoutConstraint.activate([
+      deviceHeight,
+      deviceList.topAnchor.constraint(equalTo: deviceScroll.contentView.topAnchor),
+      deviceList.leadingAnchor.constraint(equalTo: deviceScroll.contentView.leadingAnchor),
+      deviceList.widthAnchor.constraint(equalTo: deviceScroll.contentView.widthAnchor),
+    ])
     enabled.target = self
     enabled.action = #selector(toggleEnabled)
     enabled.setAccessibilityLabel("Enabled")
@@ -142,6 +210,7 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
         row(Views.label("Launch at Login"), login),
         note(loginNote),
       ]),
+      section("Devices in the menu", [deviceScroll, note(devicesNote)]),
       section("EcoFlow developer keys", [
         row(Views.label("Access key"), accessKey),
         row(Views.label("Secret key"), secretKey),
@@ -156,14 +225,15 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
     stack.edgeInsets = NSEdgeInsets(top: 18, left: 20, bottom: 20, right: 20)
     for view in stack.arrangedSubviews { view.widthAnchor.constraint(equalToConstant: Self.width).isActive = true }
     window.contentView = stack
+    isBuilt = true
     return window
   }
 
-  private func row(_ leading: NSView, _ trailing: NSView) -> NSView {
+  private func row(_ leading: NSView, _ trailing: NSView, height: CGFloat = 44) -> NSView {
     let row = NSStackView(views: [leading, NSView(), trailing])
     row.alignment = .centerY
     row.edgeInsets = NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
-    row.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    row.heightAnchor.constraint(greaterThanOrEqualToConstant: height).isActive = true
     return row
   }
 
@@ -178,8 +248,8 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
     stack.orientation = .vertical
     stack.spacing = 0
     for (index, row) in rows.enumerated() {
-      // A hidden note keeps no separator above it.
-      if index > 0, row !== loginNote.superview {
+      // A hidden note or list keeps no separator beside it.
+      if index > 0, row !== loginNote.superview, row !== devicesNote.superview {
         let line = Views.separator(width: Self.width - 28)
         stack.addArrangedSubview(line)
       }
@@ -212,4 +282,9 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
     card.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
     return group
   }
+}
+
+/// The document of a scroll view that starts at its top.
+private final class FlippedStackView: NSStackView {
+  override var isFlipped: Bool { true }
 }

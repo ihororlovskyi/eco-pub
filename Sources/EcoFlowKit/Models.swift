@@ -52,8 +52,21 @@ public enum DeviceKind: String, Equatable, Sendable {
   case streamWithOneOutlet
   /// STREAM AC and other STREAM units without a controllable relay.
   case streamOther
+  /// STREAM Microinverter: solar input only, no battery.
+  case streamMicroinverter
+  /// DELTA and RIVER: a battery with a charge of its own.
+  case powerStation
   case smartPlug
   case other
+
+  public var isStreamBattery: Bool {
+    switch self {
+    case .streamWithTwoOutlets, .streamWithOneOutlet, .streamOther: return true
+    case .streamMicroinverter, .powerStation, .smartPlug, .other: return false
+    }
+  }
+
+  public var hasBattery: Bool { isStreamBattery || self == .powerStation }
 }
 
 public enum OutletID: String, CaseIterable, Sendable {
@@ -87,10 +100,16 @@ public struct DeviceSnapshot: Equatable, Identifiable, Sendable {
   public var name: String
   public var online: Bool
   public var kind: DeviceKind
+  /// The charge of a power station, or of the whole STREAM system: the Open API gives none
+  /// for a single STREAM battery.
   public var batteryPercent: Double?
+  /// The power all outputs of a power station give together.
+  public var outputWatts: Double?
   public var outlets: [Outlet]
   /// The device is connected but its values could not be read.
   public var readFailed = false
+  /// EcoFlow does not give the values of this device to the Open API.
+  public var isUnsupported = false
 
   public init(sn: String, name: String, online: Bool, kind: DeviceKind, batteryPercent: Double?, outlets: [Outlet]) {
     self.sn = sn
@@ -103,6 +122,9 @@ public struct DeviceSnapshot: Equatable, Identifiable, Sendable {
 }
 
 public enum EcoFlowError: Error, Equatable, LocalizedError {
+  /// "current device is not allowed to get device info"
+  static let deviceNotAllowed = "1006"
+
   case http(Int)
   case api(code: String, message: String)
   case malformedResponse

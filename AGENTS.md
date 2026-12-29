@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This private repository holds EcoPub, a macOS menu bar app for EcoFlow STREAM devices. The app is in
+This repository holds EcoPub, a macOS menu bar app for EcoFlow STREAM devices. The app is in
 `Sources/efbr` (its working name), the API client in `Sources/EcoFlowKit`.
 
 ## Work and checks

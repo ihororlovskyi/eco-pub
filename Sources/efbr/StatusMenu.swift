@@ -58,7 +58,11 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     if model.devices.isEmpty {
       menu.addItem(noteItem(model.isLoading ? "Loading…" : "No devices"))
     }
-    for (index, device) in model.devices.enumerated() {
+    let visible = model.visibleDevices
+    if visible.isEmpty, !model.devices.isEmpty {
+      menu.addItem(noteItem("All devices are hidden. Choose them in Settings…"))
+    }
+    for (index, device) in visible.enumerated() {
       menu.addItem(deviceItem(device, hasDivider: index > 0))
     }
     if let error = model.lastError { menu.addItem(noteItem(error, color: .systemRed)) }
@@ -190,19 +194,25 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     return badge
   }
 
-  /// The line under the name of a device. The power is on the outlet buttons.
+  /// The line under the name of a device. The power of an outlet is on its button, and the charge
+  /// of a STREAM system is only in the menu bar: it belongs to no single battery.
   static func reading(for device: DeviceSnapshot) -> String {
-    if let battery = device.batteryPercent { return "\(Int(battery.rounded()))%" }
+    if device.kind == .powerStation {
+      let charge = device.batteryPercent.map { "\(Int($0.rounded()))%" }
+      let output = device.outputWatts.map { "\(Int($0.rounded())) W out" }
+      return [charge, output].compactMap { $0 }.joined(separator: " · ")
+    }
     return device.kind == .smartPlug ? "Smart plug" : ""
   }
 
   static func problem(of device: DeviceSnapshot) -> String? {
     guard device.online else { return "offline" }
-    return device.readFailed ? "no data" : nil
+    if device.isUnsupported { return "not available in API" }
+    return device.readFailed || (device.kind == .powerStation && device.batteryPercent == nil) ? "no data" : nil
   }
 
   private static func symbol(for device: DeviceSnapshot) -> String? {
-    guard let battery = device.batteryPercent else { return device.kind == .smartPlug ? "powerplug" : nil }
+    guard device.kind == .powerStation, let battery = device.batteryPercent else { return device.kind == .smartPlug ? "powerplug" : nil }
     switch battery {
     case ..<13: return "battery.0percent"
     case ..<38: return "battery.25percent"
@@ -235,7 +245,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
     let line = NSStackView(views: details)
     line.spacing = 4
-    let text = NSStackView(views: [name, line])
+    let text = NSStackView(views: details.isEmpty ? [name] : [name, line])
     text.orientation = .vertical
     text.alignment = .leading
     text.spacing = 2

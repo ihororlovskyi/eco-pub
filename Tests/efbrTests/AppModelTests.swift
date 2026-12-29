@@ -49,6 +49,62 @@ import Testing
     await model.refresh()
     #expect(model.devices.allSatisfy { !$0.readFailed })
     #expect(model.menuBarLevel == nil)
+    // Its outlets were read, and the charge has no place in its row.
+    #expect(model.devices.first { $0.sn == "BK11MOCK1" }.flatMap(StatusMenu.problem) == nil)
+  }
+
+  @Test(arguments: [(99.0, 99), (0, 0)]) func systemShowsTheChargeOfItsMainDevice(_ charge: Double, _ shown: Int) async {
+    let api = MockAPI(levels: [(0, true), (charge, true), (0, true)])
+    await api.setMain("BK11MOCK1")
+    await api.addMicroinverter()
+    let model = account(api)
+    await model.refresh()
+    #expect(model.menuBarLevel == shown)
+    #expect(model.devices.filter(\.kind.isStreamBattery).map(\.batteryPercent) == [charge, charge, charge])
+    #expect(model.devices.allSatisfy { StatusMenu.reading(for: $0).isEmpty })
+  }
+
+  @Test func systemWithoutAReadableMainDeviceHasNoLevel() async {
+    let api = MockAPI(levels: [(0, true), (99, false), (0, true)])
+    await api.setMain("BK11MOCK1")
+    let model = account(api)
+    await model.refresh()
+    #expect(model.menuBarLevel == nil)
+    #expect(model.devices.allSatisfy { $0.batteryPercent == nil })
+  }
+
+  @Test func unreadBatteryDoesNotHideTheChargeOfItsSystem() async throws {
+    let api = MockAPI(levels: [(0, true), (99, true)])
+    await api.setMain("BK11MOCK1")
+    await api.failQuotas("BK11MOCK0")
+    let model = account(api)
+    await model.refresh()
+    #expect(model.menuBarLevel == 99)
+    let unread = try #require(model.devices.first { $0.sn == "BK11MOCK0" })
+    #expect(StatusMenu.reading(for: unread).isEmpty)
+    #expect(StatusMenu.problem(of: unread) == "no data")
+    #expect(unread.outlets.isEmpty)
+  }
+
+  @Test func batteryClosedToTheAPIDoesNotHideTheLevel() async throws {
+    let api = MockAPI()
+    await api.refuse("BK11MOCK1")
+    let model = account(api)
+    await model.refresh()
+    #expect(model.menuBarLevel == 76)
+    let closed = try #require(model.devices.first { $0.sn == "BK11MOCK1" })
+    #expect(StatusMenu.problem(of: closed) == "not available in API")
+    #expect(StatusMenu.reading(for: closed).isEmpty)
+  }
+
+  @Test func microinverterDoesNotHideTheLevel() async throws {
+    let api = MockAPI()
+    await api.addMicroinverter()
+    let model = account(api)
+    await model.refresh()
+    #expect(model.menuBarLevel == 51)
+    let inverter = try #require(model.devices.first { $0.sn == "BK01MOCK" })
+    #expect(StatusMenu.problem(of: inverter) == nil)
   }
 
   @Test func noSwitchingFromAStateThatCouldNotBeRefreshed() async throws {
@@ -229,8 +285,10 @@ actor GatedAPI: EcoFlowAPI {
 
   func allQuotas(sn: String) async throws -> [String: JSONValue] {
     quotaCalls += 1
-    return ["soc": .number(level), "relay2Onoff": .bool(false), "relay3Onoff": .bool(false)]
+    return ["cmsBattSoc": .number(level), "relay2Onoff": .bool(false), "relay3Onoff": .bool(false)]
   }
+
+  func mainSerial(sn: String) async throws -> String { sn }
 
   func setOutlet(sn: String, kind: DeviceKind, outlet: OutletID, on: Bool) async throws {
     if commandFails {

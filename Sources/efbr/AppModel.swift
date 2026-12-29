@@ -1,3 +1,4 @@
+import CryptoKit
 import EcoFlowKit
 import Foundation
 import Observation
@@ -6,11 +7,14 @@ import Observation
 @Observable
 final class AppModel {
   static let enabledKey = "enabled"
+  static let hiddenKey = "hiddenDevices"
   static let unreadableKeysMessage = "Couldn’t read the keys from Keychain. Showing sample devices."
 
   /// Switched off, the app reads no device and sends no command.
   private(set) var isEnabled: Bool
   private(set) var devices: [DeviceSnapshot] = []
+  /// Fingerprints of the devices left out of the menu. A new device is shown until it is hidden.
+  private var hidden: Set<String>
   private(set) var isDemo: Bool
   private(set) var isLoading = false
   private(set) var lastError: String?
@@ -50,6 +54,7 @@ final class AppModel {
     self.settleDelay = settleDelay
     self.defaults = defaults
     isEnabled = defaults.object(forKey: Self.enabledKey) as? Bool ?? true
+    hidden = Set(defaults.stringArray(forKey: Self.hiddenKey) ?? [])
     let stored = forceDemo ? .none : store.read()
     if case .found(let credentials) = stored {
       api = makeClient(credentials)
@@ -72,13 +77,35 @@ final class AppModel {
     var confirmingRefresh = Int.max
   }
 
-  /// The lowest level among the connected batteries, or nil when there is no real reading.
+  /// The devices the user wants in the menu. The others are still read: one of them can be the
+  /// main device that knows the charge of a STREAM system.
+  var visibleDevices: [DeviceSnapshot] { devices.filter { !isHidden($0) } }
+
+  func isHidden(_ device: DeviceSnapshot) -> Bool { hidden.contains(Self.fingerprint(device.sn)) }
+
+  func setHidden(_ isHidden: Bool, sn: String) {
+    if isHidden { hidden.insert(Self.fingerprint(sn)) } else { hidden.remove(Self.fingerprint(sn)) }
+    defaults.set(hidden.sorted(), forKey: Self.hiddenKey)
+  }
+
+  /// Serial numbers are never written to a file.
+  private static func fingerprint(_ sn: String) -> String {
+    SHA256.hash(data: Data(sn.utf8)).map { String(format: "%02x", $0) }.joined()
+  }
+
+  /// The lowest level among the connected batteries in the menu, or nil when there is no real
+  /// reading. Power stations count only when the menu has no STREAM battery open to the API.
   /// Sample data and the readings of a failed refresh never count.
   var menuBarLevel: Int? {
     guard !isDemo, !refreshFailed else { return nil }
-    let online = devices.filter(\.online)
-    // A connected battery without a reading may be the lowest one.
-    guard !online.contains(where: { $0.sn.hasPrefix("BK") && $0.batteryPercent == nil }) else { return nil }
+    let visible = visibleDevices
+    let streams = visible.filter { $0.kind.isStreamBattery && !$0.isUnsupported }
+    let online = (streams.isEmpty ? visible : streams).filter(\.online)
+    // A connected battery without a reading may be the lowest one, and an unknown device that could
+    // not be read may be such a battery. One closed to the API never has a reading.
+    guard !online.contains(where: {
+      $0.kind == .other ? $0.readFailed : $0.kind.hasBattery && !$0.isUnsupported && $0.batteryPercent == nil
+    }) else { return nil }
     return online.compactMap(\.batteryPercent).min().map { Int($0.rounded()) }
   }
 

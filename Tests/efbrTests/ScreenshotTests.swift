@@ -64,7 +64,9 @@ import Testing
     try SnapshotRenderer.png(of: SnapshotRenderer.preview(of: readme), appearance: .aqua, scale: 2)
       .write(to: directory.appendingPathComponent("readme-menu@2x.png"))
 
-    for (name, model) in [("settings-empty", demo), ("settings-stored", mock)] {
+    let many = account(MockAPI(levels: Array(repeating: (50, true), count: 10)))
+    await many.refresh()
+    for (name, model) in [("settings-empty", demo), ("settings-stored", mock), ("settings-many", many), ("settings-off", off)] {
       let settings = SettingsWindow(model: model, loginItem: MockLoginItem())
       settings.reload()
       try content(name, settings.window)

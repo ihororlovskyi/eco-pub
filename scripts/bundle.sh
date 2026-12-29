@@ -3,6 +3,7 @@
 #
 #   scripts/bundle.sh           build/EcoPub.app, ad-hoc signed
 #   scripts/bundle.sh --rc N    build/rc/EcoPub.app, a release candidate from a clean commit
+#   scripts/bundle.sh --release build/release/EcoPub-v<version>.zip, ad-hoc signed, from a clean commit
 #
 # Candidates are signed with one certificate. ECOPUB_SIGN_IDENTITY takes another one, or - for an
 # ad-hoc signature.
@@ -12,11 +13,12 @@ PROJECT_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 VERSION=$(sed -n 's/^## \[\([0-9][0-9.]*\)\].*/\1/p' "$PROJECT_ROOT/CHANGELOG.md" | head -n 1)
 
 usage() {
-  echo "Usage: scripts/bundle.sh [--rc N]" >&2
+  echo "Usage: scripts/bundle.sh [--rc N | --release]" >&2
   exit 1
 }
 
 RC=""
+PUBLISHED=""
 OUTPUT="$PROJECT_ROOT/build"
 case "${1:-}" in
   "") [ $# -eq 0 ] || usage ;;
@@ -25,6 +27,11 @@ case "${1:-}" in
     case "$2" in "" | 0* | *[!0-9]*) usage ;; esac
     RC="rc$2"
     OUTPUT="$PROJECT_ROOT/build/rc"
+    ;;
+  --release)
+    [ $# -eq 1 ] || usage
+    PUBLISHED=yes
+    OUTPUT="$PROJECT_ROOT/build/release"
     ;;
   *) usage ;;
 esac
@@ -50,8 +57,8 @@ if git -C "$PROJECT_ROOT" rev-parse --verify -q HEAD >/dev/null 2>&1; then
     COMMIT=$(git -C "$PROJECT_ROOT" rev-parse --short=7 HEAD)
   fi
 fi
-if [ -n "$RC" ] && [ -z "$COMMIT" ]; then
-  echo "A release candidate needs a clean working tree." >&2
+if [ -n "$RC$PUBLISHED" ] && [ -z "$COMMIT" ]; then
+  echo "A release or a candidate needs a clean working tree." >&2
   exit 1
 fi
 
@@ -79,6 +86,14 @@ BIN=$(swift build -c release --arch arm64 --package-path "$PROJECT_ROOT" --show-
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/efbr"
+if [ -n "$PUBLISHED" ]; then
+  # The debug map names every source file by its full path on this Mac.
+  strip -S -x "$APP/Contents/MacOS/efbr"
+  if grep -aqF "$PROJECT_ROOT" "$APP/Contents/MacOS/efbr"; then
+    echo "The binary still names $PROJECT_ROOT." >&2
+    exit 1
+  fi
+fi
 cp "$PROJECT_ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/"
 cat > "$PLIST" <<XML
 <?xml version="1.0" encoding="UTF-8"?>
@@ -105,10 +120,23 @@ stamp() {
   plutil -insert "$1" -string "$2" "$PLIST"
 }
 stamp AppBuildDate "$(date +%Y-%m-%d)"
-stamp AppSourceDirectory "$PROJECT_ROOT"
-stamp AppInstallerHash "$(shasum -a 256 "$PROJECT_ROOT/install.sh" | cut -d ' ' -f 1)"
+if [ -n "$PUBLISHED" ]; then
+  # A published build names no folder of this Mac.
+  stamp AppPublished yes
+else
+  stamp AppSourceDirectory "$PROJECT_ROOT"
+  stamp AppInstallerHash "$(shasum -a 256 "$PROJECT_ROOT/install.sh" | cut -d ' ' -f 1)"
+fi
 if [ -n "$COMMIT" ]; then stamp AppCommit "$COMMIT"; fi
 if [ -n "$RC" ]; then stamp AppPrerelease "$RC"; fi
 
 codesign --force --sign "$IDENTITY" "$APP"
-echo "$APP"
+if [ -n "$PUBLISHED" ]; then
+  codesign --verify --strict "$APP"
+  ZIP="$OUTPUT/EcoPub-v$VERSION.zip"
+  rm -f "$ZIP"
+  ditto -c -k --keepParent "$APP" "$ZIP"
+  shasum -a 256 "$ZIP"
+else
+  echo "$APP"
+fi

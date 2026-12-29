@@ -2,17 +2,17 @@
 
 [Українською](README.uk.md)
 
-A small macOS menu bar app for EcoFlow STREAM systems. It lists your STREAM batteries and
-smart plugs with their charge level and power, and puts the AC1 / AC2 outlet switches right
-into the menu, so you no longer open every device page in the EcoFlow app. The menu bar shows
-the lowest charge among the connected batteries. The executable keeps
+A small macOS menu bar app for EcoFlow STREAM systems. It lists your STREAM batteries, power
+stations and smart plugs with their power, and puts the AC1 / AC2 outlet switches right into the
+menu, so you no longer open every device page in the EcoFlow app. The menu bar shows the charge
+of your STREAM system, or the lowest one if you have several. The executable keeps
 the working name `efbr`.
 
 ![EcoPub menu in demo mode](docs/screenshot.png)
 
-Status: 0.0.1. Reading and switching are built on the official EcoFlow IoT Open
-API; they are covered by tests against the documented examples and have not been run
-against a real account yet.
+Status: 0.0.1. Reading and switching are built on the official EcoFlow IoT Open API.
+Both have been checked with a real STREAM system of several batteries, and reading also with
+a DELTA 2 and a RIVER 2 Pro.
 
 ## Requirements
 
@@ -24,35 +24,53 @@ against a real account yet.
 
 ## Install
 
-The repository is private, so the script builds the app from
-a clone:
-
 ```sh
-git clone git@github.com:ihororlovskyi/eco-pub.git && cd eco-pub && ./install.sh
+brew tap ihororlovskyi/tap
+brew trust --cask ihororlovskyi/tap/eco-pub
+brew install --cask ihororlovskyi/tap/eco-pub
 ```
+
+The app is ad-hoc signed and not notarized. If macOS blocks the first launch, open
+System Settings > Privacy & Security and choose **Open Anyway**. If you installed EcoPub from a
+clone, run `./install.sh uninstall` first.
 
 <details>
 <summary>Update</summary>
 
-It pulls the current branch and reinstalls the app only when the build has changed. The app is
-signed ad hoc, so after a new build macOS may ask again to let it read its Keychain item.
-
 ```sh
-./install.sh update
+brew update && brew upgrade --cask eco-pub
 ```
+
+After an update macOS may ask again to let EcoPub read its Keychain item: allow it.
 
 </details>
 
 <details>
 <summary>Uninstall</summary>
 
-The keys stay in the login Keychain; the script prints the command that deletes them.
+```sh
+brew uninstall --cask eco-pub
+```
+
+The keys stay in the login Keychain. **Settings…** -> **Forget keys** removes them before you
+uninstall, and this command removes them later:
 
 ```sh
-./install.sh uninstall
+security delete-generic-password -s com.ihororlovskyi.efbr
 ```
 
 </details>
+
+### From a clone
+
+This builds the app on your Mac and needs Xcode or its command line tools:
+
+```sh
+git clone https://github.com/ihororlovskyi/eco-pub.git && cd eco-pub && ./install.sh
+```
+
+`./install.sh update` pulls the current branch and reinstalls the app when the build has changed,
+`./install.sh uninstall` removes it.
 
 ## Get the keys
 
@@ -62,11 +80,46 @@ The keys stay in the login Keychain; the script prints the command that deletes 
 3. Click the EF icon in the menu bar, choose **Settings…**, paste both keys and pick the
    server that matches your account region (Europe: `api-e.ecoflow.com`).
 
-The keys go to your login Keychain (item `com.ihororlovskyi.efbr`). **Settings…** ->
-**Forget keys** removes them.
+The keys go to your login Keychain (item `com.ihororlovskyi.efbr`), are never shown again and
+are sent only to sign requests to the EcoFlow server you picked. macOS may ask to let EcoPub
+read the item: allow it, or the app shows sample devices. **Settings…** -> **Forget keys**
+removes them.
+
+## Use
+
+Click the EF icon to see your devices.
+
+1. **AC1**, **AC2** and **On** / **Off** are switches: one click turns the real outlet on or
+   off at once, without a question. Green means on.
+2. The devices are read every 60 seconds. The round arrow beside **Updated** reads them now.
+3. The line under the name of a device says:
+
+| Text | Meaning |
+| --- | --- |
+| `64% · 45 W out` | charge of a DELTA or RIVER and the power it gives |
+| `offline` | EcoFlow says that the device is not connected |
+| `no data` | connected, but its values could not be read |
+| `not available in API` | EcoFlow does not open this device to the API |
+
+**Settings…** -> **Devices in the menu** has a checkbox for every device. One switched off there
+is left out of the menu and of the charge in the menu bar. EcoPub still reads it, because it can
+be the device that knows the charge of a STREAM system. New devices are shown.
 
 **Enabled**, under About in the menu and first in Settings, switches EcoPub off and on. While
 it is off, the icon is gray, no device is read and no command is sent. The outlets stay as they are.
+
+## Limits
+
+1. The API gives one charge for a whole STREAM system, not one for each battery. EcoPub shows it
+   only beside the icon in the menu bar, not under the names of the batteries.
+2. The charge comes from the main device of the system. While that one is offline or gives no
+   answer, the menu bar shows no number.
+3. Which devices the API opens is up to EcoFlow. One with `not available in API` can still work
+   in the EcoFlow app; EcoPub cannot read or switch it.
+4. A DELTA or RIVER open to the API shows its charge and output; EcoPub does not switch its
+   outlets. Its charge reaches the menu bar only when the menu has no STREAM battery that the
+   API opens.
+5. EcoPub needs the internet and the EcoFlow cloud: there is no local connection.
 
 ## Build and run
 
@@ -77,13 +130,15 @@ swift run efbr --demo          # sample devices, no keys needed
 swift run efbr                 # your account once keys are stored
 swift run efbr --snapshot docs/screenshot.png
 scripts/bundle.sh              # build/EcoPub.app
+scripts/bundle.sh --release    # build/release/EcoPub-v<version>.zip
 ```
 
 ## How it works
 
 1. `GET /iot-open/sign/device/list` returns the devices, then
    `GET /iot-open/sign/device/quota/all` is read for each online device every 60 seconds
-   and on **Refresh**.
+   and on **Refresh**. The charge of a STREAM system comes from its main device, which
+   `GET /iot-open/sign/device/system/main/sn` names.
 2. A STREAM outlet switch sends `PUT /iot-open/sign/device/quota` with
    `cfgRelay2Onoff` (AC1) or `cfgRelay3Onoff` (AC2) to that device's own serial number; a
    smart plug switch sends `WN511_SOCKET_SET_PLUG_SWITCH_MESSAGE`.

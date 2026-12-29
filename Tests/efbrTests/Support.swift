@@ -50,6 +50,26 @@ actor MockAPI: EcoFlowAPI {
   private var losesAnswer = false
   private var relayOn = true
 
+  private var main: String?
+
+  func setMain(_ sn: String) { main = sn }
+
+  private var refused: Set<String> = []
+
+  func refuse(_ sn: String) { refused.insert(sn) }
+
+  private var microinverter = false
+
+  /// Adds a connected STREAM Microinverter, which has no charge.
+  func addMicroinverter() { microinverter = true }
+
+  private var stations: [(sn: String, level: Double, product: String?)] = []
+
+  /// Adds a connected power station with a charge of its own: R331MOCK0, then R331MOCK1.
+  func addStation(_ level: Double, product: String? = "DELTA 2") {
+    stations.append(("R331MOCK\(stations.count)", level, product))
+  }
+
   private var deviceName: String?
 
   func rename(_ name: String) { deviceName = name }
@@ -62,13 +82,23 @@ actor MockAPI: EcoFlowAPI {
   func devices() async throws -> [DeviceListItem] {
     if let failure { throw failure }
     return levels.indices.map { DeviceListItem(sn: "BK11MOCK\($0)", name: deviceName ?? "STREAM \($0)", online: levels[$0].1) }
+      + (microinverter ? [DeviceListItem(sn: "BK01MOCK", name: "Microinverter", online: true)] : [])
+      + stations.map { DeviceListItem(sn: $0.sn, name: "Garage", online: true, productName: $0.product) }
   }
+
+  /// Every battery is a system of its own unless a main device is set.
+  func mainSerial(sn: String) async throws -> String { main ?? sn }
 
   func allQuotas(sn: String) async throws -> [String: JSONValue] {
     if unreadable.contains(sn) { throw EcoFlowError.http(500) }
+    if refused.contains(sn) { throw EcoFlowError.api(code: "1006", message: "") }
+    if sn.hasPrefix("BK01") { return ["powGetPvSum": .number(300)] }
+    if let station = stations.first(where: { $0.sn == sn }) {
+      return ["pd.soc": .number(station.level), "pd.wattsOutSum": .number(92)]
+    }
     let level = levels[Int(String(sn.last!))!].0
     var quotas: [String: JSONValue] = ["relay2Onoff": .bool(relayOn), "relay3Onoff": .bool(false), "powGetSchuko1": .number(240)]
-    if !silent.contains(sn) { quotas["soc"] = .number(level) }
+    if !silent.contains(sn) { quotas["cmsBattSoc"] = .number(level) }
     return quotas
   }
 
@@ -101,8 +131,18 @@ final class MockLoginItem: LoginItem {
 let fakeCredentials = Credentials(accessKey: "fake-access", secretKey: "fake-secret", region: .global)
 
 @MainActor
-func account(_ api: MockAPI, store: MemoryStore = MemoryStore(.found(fakeCredentials))) -> AppModel {
-  AppModel(store: store, startPolling: false, settleDelay: .zero, makeClient: { _ in api })
+func account(_ api: MockAPI, store: MemoryStore = MemoryStore(.found(fakeCredentials)), defaults: UserDefaults = .standard) -> AppModel {
+  AppModel(store: store, startPolling: false, settleDelay: .zero, defaults: defaults, makeClient: { _ in api })
+}
+
+/// Empty settings for one test, removed after it.
+@MainActor
+func withDefaults(_ name: String, _ body: @MainActor (UserDefaults) async throws -> Void) async throws {
+  let suite = "efbr-tests-\(name)"
+  let defaults = UserDefaults(suiteName: suite)!
+  defaults.removePersistentDomain(forName: suite)
+  defer { defaults.removePersistentDomain(forName: suite) }
+  try await body(defaults)
 }
 
 /// Waits for work a control action started in its own task.

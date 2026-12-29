@@ -8,6 +8,8 @@ struct BuildInfo: Equatable {
   var buildDate: String?
   var sourceDirectory: String?
   var installerHash: String?
+  /// Stamped only into the archive of a release, never into a local build.
+  var isPublished: Bool
 
   init(info: [String: Any]?) {
     func value(_ key: String) -> String? {
@@ -20,6 +22,7 @@ struct BuildInfo: Equatable {
     buildDate = value("AppBuildDate")
     sourceDirectory = value("AppSourceDirectory")
     installerHash = value("AppInstallerHash")
+    isPublished = value("AppPublished") == "yes"
   }
 
   /// `0.0.1-rc1`
@@ -83,7 +86,7 @@ enum Project {
   static let newIssue = URL(string: "https://github.com/ihororlovskyi/eco-pub/issues/new")!
   static let latestRelease = URL(string: "https://api.github.com/repos/ihororlovskyi/eco-pub/releases/latest")!
   static let copyright = "© 2026 Ihor Orlovskyi"
-  /// Turn on with the first published release. Until then nothing asks GitHub.
-  static let hasPublishedRelease = false
+  /// While this is off, nothing asks GitHub.
+  static let hasPublishedRelease = true
   static let noReleaseMessage = "Updates unavailable until first release"
 }

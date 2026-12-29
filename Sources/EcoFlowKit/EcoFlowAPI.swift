@@ -4,26 +4,53 @@ import Foundation
 public protocol EcoFlowAPI: Sendable {
   func devices() async throws -> [DeviceListItem]
   func allQuotas(sn: String) async throws -> [String: JSONValue]
+  /// The serial number of the main device in the STREAM system `sn` belongs to.
+  func mainSerial(sn: String) async throws -> String
   func setOutlet(sn: String, kind: DeviceKind, outlet: OutletID, on: Bool) async throws
 }
 
 extension EcoFlowAPI {
-  /// Device list plus one `quota/all` per online device. Cancelling the task stops it
-  /// before the next call.
+  /// Device list plus one `quota/all` per online device and the main device of every online
+  /// STREAM battery. Cancelling the task stops it before the next call and throws.
   public func snapshots() async throws -> [DeviceSnapshot] {
     let list = try await devices()
     var result: [DeviceSnapshot] = []
+    var systemLevels: [String: Double] = [:]
     for device in list {
       try Task.checkCancellation()
-      let quotas = device.online ? try? await allQuotas(sn: device.sn) : [:]
-      var snapshot = QuotaParser.snapshot(device: device, quotas: quotas ?? [:])
-      // An unread relay has no state, so there is nothing to show or switch.
-      if quotas == nil {
-        snapshot.readFailed = true
-        snapshot.outlets = []
+      var quotas: [String: JSONValue] = [:]
+      var readFailed = false, isUnsupported = false
+      if device.online {
+        do {
+          quotas = try await allQuotas(sn: device.sn)
+        } catch EcoFlowError.api(code: EcoFlowError.deviceNotAllowed, _) {
+          isUnsupported = true
+        } catch {
+          readFailed = true
+        }
       }
+      // Without an answer there is no relay state, so there is nothing to show or switch.
+      var snapshot = QuotaParser.snapshot(device: device, quotas: quotas)
+      snapshot.readFailed = readFailed
+      snapshot.isUnsupported = isUnsupported
+      systemLevels[device.sn] = QuotaParser.systemLevel(quotas)
       result.append(snapshot)
     }
+    for index in result.indices {
+      let device = result[index]
+      // The system has a charge also while the outlets of this battery cannot be read.
+      guard device.online, device.kind.isStreamBattery, !device.isUnsupported else { continue }
+      try Task.checkCancellation()
+      do {
+        result[index].batteryPercent = systemLevels[try await mainSerial(sn: device.sn)]
+      } catch EcoFlowError.api(code: EcoFlowError.deviceNotAllowed, _) {
+        result[index].isUnsupported = true
+      } catch {
+        // Only the main device knows the charge, so it stays unknown.
+      }
+    }
+    // A cancelled last call must not pass for a complete answer.
+    try Task.checkCancellation()
     return result.sorted { order($0) < order($1) }
   }
 
@@ -31,9 +58,10 @@ extension EcoFlowAPI {
     let rank: Int
     switch s.kind {
     case .streamWithTwoOutlets, .streamWithOneOutlet: rank = 0
-    case .streamOther: rank = 1
-    case .smartPlug: rank = 2
-    case .other: rank = 3
+    case .streamOther, .streamMicroinverter: rank = 1
+    case .powerStation: rank = 2
+    case .smartPlug: rank = 3
+    case .other: rank = 4
     }
     return "\(rank)-\(s.name.lowercased())"
   }
@@ -81,19 +109,34 @@ public struct OpenAPIClient: EcoFlowAPI {
     guard case .array(let items)? = data else { throw EcoFlowError.malformedResponse }
     return items.compactMap { item in
       guard let sn = item["sn"]?.string else { return nil }
+      let product = item["productName"]?.string
       return DeviceListItem(
         sn: sn,
-        name: item["deviceName"]?.string ?? sn,
+        name: Self.name(item["deviceName"]?.string, product: product, sn: sn),
         online: item["online"]?.bool ?? false,
-        productName: item["productName"]?.string
+        productName: product
       )
     }
+  }
+
+  /// A device never renamed has no name or its serial number: show it as the EcoFlow app does,
+  /// with the model and the last four characters.
+  static func name(_ name: String?, product: String?, sn: String) -> String {
+    if let name, !name.isEmpty, name != sn { return name }
+    let model = product.flatMap { $0.isEmpty ? nil : $0 } ?? "Device"
+    return "\(model)-\(sn.suffix(4))"
   }
 
   public func allQuotas(sn: String) async throws -> [String: JSONValue] {
     let data = try await call(method: "GET", path: "/iot-open/sign/device/quota/all", query: ["sn": .string(sn)])
     guard case .object(let quotas)? = data else { throw EcoFlowError.malformedResponse }
     return quotas
+  }
+
+  public func mainSerial(sn: String) async throws -> String {
+    let data = try await call(method: "GET", path: "/iot-open/sign/device/system/main/sn", query: ["sn": .string(sn)])
+    guard let main = data?["sn"]?.string else { throw EcoFlowError.malformedResponse }
+    return main
   }
 
   public func setOutlet(sn: String, kind: DeviceKind, outlet: OutletID, on: Bool) async throws {
