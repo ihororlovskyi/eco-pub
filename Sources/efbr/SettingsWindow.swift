@@ -1,9 +1,21 @@
 import AppKit
 import EcoFlowKit
 
-/// Grouped sections as in System Settings. Stored keys are never loaded back into the fields.
+/// Three tabs with grouped sections as in System Settings. Stored keys are never loaded back into the fields.
 @MainActor
-final class SettingsWindow: NSObject, NSTextFieldDelegate {
+final class SettingsWindow: NSObject, NSTextFieldDelegate, NSToolbarDelegate {
+  enum Tab: String, CaseIterable {
+    case general = "General", api = "API", devices = "Devices"
+
+    var symbol: String {
+      switch self {
+      case .general: "gearshape"
+      case .api: "key"
+      case .devices: "powerplug"
+      }
+    }
+  }
+
   private static let width: CGFloat = 440
   private static let fieldWidth: CGFloat = 230
   private static let deviceRowHeight: CGFloat = 28
@@ -16,6 +28,7 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
 
   let enabled = NSButton(checkboxWithTitle: "", target: nil, action: nil)
   let login = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+  let percentage = NSButton(checkboxWithTitle: "", target: nil, action: nil)
   let accessKey = NSSecureTextField()
   let secretKey = NSSecureTextField()
   let server = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -31,6 +44,7 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
   private let deviceScroll = NSScrollView()
   private lazy var deviceHeight = deviceScroll.heightAnchor.constraint(equalToConstant: 0)
   private var listedDevices: [ListedDevice]?
+  private var pages: [Tab: NSView] = [:]
   private(set) lazy var window: NSWindow = makeWindow()
 
   private struct ListedDevice: Equatable {
@@ -63,6 +77,7 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
     keysNote.textColor = .secondaryLabelColor
     updateSave()
     showEnabled()
+    percentage.state = model.showsPercentage ? .on : .off
     showDevices()
     reloadLogin()
     Views.fit(window)
@@ -108,6 +123,8 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
   func showEnabled() { enabled.state = model.isEnabled ? .on : .off }
 
   @objc private func toggleEnabled() { model.setEnabled(enabled.state == .on) }
+
+  @objc private func togglePercentage() { model.setShowsPercentage(percentage.state == .on) }
 
   private func reloadLogin(error: String? = nil) {
     login.state = loginItem.isEnabled || loginItem.needsApproval ? .on : .off
@@ -167,6 +184,33 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
 
   private var isBuilt = false
 
+  func select(_ tab: Tab) {
+    window.toolbar?.selectedItemIdentifier = .init(tab.rawValue)
+    window.contentView = pages[tab]
+    if tab == .api { window.makeFirstResponder(accessKey) }
+    Views.fit(window)
+  }
+
+  @objc private func openTab(_ sender: NSToolbarItem) {
+    if let tab = Tab(rawValue: sender.itemIdentifier.rawValue) { select(tab) }
+  }
+
+  private var tabs: [NSToolbarItem.Identifier] { Tab.allCases.map { .init($0.rawValue) } }
+  func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { tabs }
+  func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { tabs }
+  func toolbarSelectableItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { tabs }
+
+  func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
+               willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+    guard let tab = Tab(rawValue: identifier.rawValue) else { return nil }
+    let item = NSToolbarItem(itemIdentifier: identifier)
+    item.label = tab.rawValue
+    item.image = NSImage(systemSymbolName: tab.symbol, accessibilityDescription: nil)
+    item.target = self
+    item.action = #selector(openTab)
+    return item
+  }
+
   private func makeWindow() -> NSWindow {
     let window = Views.window(title: "EcoPub Settings")
     deviceList.orientation = .vertical
@@ -189,6 +233,9 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
     login.target = self
     login.action = #selector(toggleLogin)
     login.setAccessibilityLabel("Launch at Login")
+    percentage.target = self
+    percentage.action = #selector(togglePercentage)
+    percentage.setAccessibilityLabel("Battery percentage in the menu bar")
     for (field, name) in [(accessKey, "Access key"), (secretKey, "Secret key")] {
       field.delegate = self
       // Return saves, without a default button that would turn blue.
@@ -204,13 +251,16 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
     cancelButton.keyEquivalent = "\u{1b}"
 
     let buttons = NSStackView(views: [forgetButton, NSView(), cancelButton, saveButton])
-    let stack = NSStackView(views: [
-      section("General", [
+    pages[.general] = page([
+      section(nil, [
         row(Views.label("Enabled"), enabled),
         row(Views.label("Launch at Login"), login),
         note(loginNote),
+        row(Views.label("Battery percentage in the menu bar"), percentage),
       ]),
-      section("Devices in the menu", [deviceScroll, note(devicesNote)]),
+    ])
+    pages[.devices] = page([section("Devices in the menu", [deviceScroll, note(devicesNote)])])
+    pages[.api] = page([
       section("EcoFlow developer keys", [
         row(Views.label("Access key"), accessKey),
         row(Views.label("Secret key"), secretKey),
@@ -219,14 +269,26 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
       ]),
       buttons,
     ])
+    let toolbar = NSToolbar(identifier: "settings")
+    toolbar.delegate = self
+    toolbar.displayMode = .iconAndLabel
+    toolbar.allowsUserCustomization = false
+    window.toolbar = toolbar
+    window.toolbarStyle = .preference
+    toolbar.selectedItemIdentifier = .init(Tab.general.rawValue)
+    window.contentView = pages[.general]
+    isBuilt = true
+    return window
+  }
+
+  private func page(_ views: [NSView]) -> NSView {
+    let stack = NSStackView(views: views)
     stack.orientation = .vertical
     stack.alignment = .leading
     stack.spacing = 16
     stack.edgeInsets = NSEdgeInsets(top: 18, left: 20, bottom: 20, right: 20)
     for view in stack.arrangedSubviews { view.widthAnchor.constraint(equalToConstant: Self.width).isActive = true }
-    window.contentView = stack
-    isBuilt = true
-    return window
+    return stack
   }
 
   private func row(_ leading: NSView, _ trailing: NSView, height: CGFloat = 44) -> NSView {
@@ -243,7 +305,7 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
     return row
   }
 
-  private func section(_ header: String, _ rows: [NSView]) -> NSView {
+  private func section(_ header: String?, _ rows: [NSView]) -> NSView {
     let stack = NSStackView()
     stack.orientation = .vertical
     stack.spacing = 0
@@ -275,6 +337,7 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate {
       stack.topAnchor.constraint(equalTo: content.topAnchor),
       stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
     ])
+    guard let header else { return card }
     let group = NSStackView(views: [Views.label(header, bold: true), card])
     group.orientation = .vertical
     group.alignment = .leading

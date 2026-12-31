@@ -192,6 +192,7 @@ import Testing
   private func form(_ model: AppModel) -> SettingsWindow {
     let form = SettingsWindow(model: model, loginItem: MockLoginItem())
     form.reload()
+    form.select(.devices)
     return form
   }
 
@@ -329,6 +330,61 @@ import Testing
     let settings = SettingsWindow(model: model, loginItem: login ?? MockLoginItem())
     settings.reload()
     return settings
+  }
+
+  @Test func threeTabsHoldTheSettings() throws {
+    let form = settings(account(MockAPI()))
+    let toolbar = try #require(form.window.toolbar)
+    #expect(toolbar.items.map(\.label) == ["General", "API", "Devices"])
+    func shown(_ view: NSView) -> Bool { view.window === form.window }
+    let places: [(NSView, String)] = [
+      (form.enabled, "General"), (form.login, "General"), (form.percentage, "General"),
+      (form.accessKey, "API"), (form.server, "API"), (form.forgetButton, "API"), (form.saveButton, "API"),
+      (form.devicesNote, "Devices"),
+    ]
+    #expect(toolbar.selectedItemIdentifier?.rawValue == "General")
+    form.accessKey.stringValue = "fake"
+    for item in toolbar.items.reversed() {
+      NSApp.sendAction(try #require(item.action), to: item.target, from: item)
+      #expect(toolbar.selectedItemIdentifier == item.itemIdentifier)
+      for (view, tab) in places { #expect(shown(view) == (tab == item.label), "\(tab) in \(item.label)") }
+    }
+    // Another tab does not drop what was typed.
+    #expect(form.accessKey.stringValue == "fake")
+  }
+
+  /// The field still holds the keyboard when the tab changes.
+  @Test func unfinishedTypingSurvivesAnotherTab() throws {
+    let form = settings(account(MockAPI()))
+    form.select(.api)
+    for (field, text) in [(form.accessKey, "typed-access"), (form.secretKey, "typed-secret")] {
+      #expect(form.window.makeFirstResponder(field))
+      let editor = try #require(field.currentEditor() as? NSTextView)
+      editor.insertText(text, replacementRange: editor.selectedRange())
+      form.select(.devices)
+      form.select(.api)
+      #expect(field.stringValue == text)
+    }
+    #expect(form.saveButton.isEnabled)
+    // Opening the window again starts with empty fields.
+    form.reload()
+    #expect(form.accessKey.stringValue.isEmpty && form.secretKey.stringValue.isEmpty && !form.saveButton.isEnabled)
+  }
+
+  @Test func percentageCanBeLeftOutOfTheMenuBar() async throws {
+    try await withDefaults("percentage") { defaults in
+      let model = account(MockAPI(), defaults: defaults)
+      await model.refresh()
+      let form = settings(model)
+      #expect(model.showsPercentage && form.percentage.state == .on)
+      form.percentage.performClick(nil)
+      #expect(!model.showsPercentage)
+      // The choice survives a restart, and the charge itself stays known.
+      let next = account(MockAPI(), defaults: defaults)
+      await next.refresh()
+      #expect(!next.showsPercentage && next.menuBarLevel == 51)
+      #expect(settings(next).percentage.state == .off)
+    }
   }
 
   @Test func storedKeysAreNeverShown() {
@@ -533,6 +589,29 @@ import Testing
     let light = try green(.vibrantLight), dark = try green(.vibrantDark)
     #expect(light < 0.3 && dark > 0.4, "\(light) \(dark)")
     #expect(try green(.vibrantLight) == light)
+  }
+
+  /// Without the percentage every known charge looks alike; the warning and the missing data still differ.
+  @Test func logoReplacesThePercentage() throws {
+    func picture(_ state: StatusIcon.State, _ shows: Bool = false) throws -> Data {
+      try #require(bitmap(StatusIcon.image(state, showsPercentage: shows)).tiffRepresentation)
+    }
+    let logo = try picture(.noKey)
+    for level in [0, 73, 100] {
+      for charging in [false, true] {
+        #expect(try picture(.charge(level, isCharging: charging, outletOff: false)) == logo)
+      }
+    }
+    let warning = StatusIcon.State.charge(73, isCharging: true, outletOff: true)
+    #expect(try picture(warning) != logo && picture(warning) != picture(warning, true))
+    #expect(!StatusIcon.image(warning, showsPercentage: false).isTemplate)
+    for state in [StatusIcon.State.off, .noData(outletOff: false), .noData(outletOff: true)] {
+      #expect(try picture(state) == picture(state, true))
+    }
+    // The words keep the charge.
+    let button = NSButton()
+    StatusIcon.apply(.charge(73, isCharging: true, outletOff: false), showsPercentage: false, to: button)
+    #expect(button.toolTip == "EcoPub, lowest battery 73%, charging" && button.accessibilityLabel() == button.toolTip)
   }
 
   @Test func switchedOffMarkIsGray() {

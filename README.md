@@ -53,7 +53,7 @@ After an update macOS asks again to let EcoPub read its Keychain item: allow it.
 brew uninstall --cask eco-pub
 ```
 
-The keys stay in the login Keychain. **Settings…** -> **Forget keys** removes them before you
+The keys stay in the login Keychain. **Settings…** -> **API** -> **Forget keys** removes them before you
 uninstall, and this command removes them later:
 
 ```sh
@@ -78,12 +78,12 @@ git clone https://github.com/ihororlovskyi/eco-pub.git && cd eco-pub && ./instal
 1. Sign in to the Developer Platform with your EcoFlow app account and apply to become a
    developer; EcoFlow approves the application by email.
 2. Open the Access Key section and create a key pair (access key and secret key).
-3. Click the EF icon in the menu bar, choose **Settings…**, paste both keys and pick the
+3. Click the EF icon in the menu bar, choose **Settings…** -> **API**, paste both keys and pick the
    server that matches your account region (Europe: `api-e.ecoflow.com`).
 
 The keys go to your login Keychain (item `com.ihororlovskyi.efbr`), are never shown again and
 are sent only to sign requests to the EcoFlow server you picked. macOS may ask to let EcoPub
-read the item: allow it, or the app shows sample devices. **Settings…** -> **Forget keys**
+read the item: allow it, or the app shows sample devices. **Settings…** -> **API** -> **Forget keys**
 removes them.
 
 ## Use
@@ -96,7 +96,7 @@ Click the barrel in the menu bar to see your devices. It shows:
 | a bolt before the number, open sides | the battery with this charge is charging |
 | red with an exclamation mark | AC1 or AC2 of a connected STREAM battery in the menu is off |
 | a dash | the charge is not known now |
-| the EF logo | no keys are saved; gray while EcoPub is switched off |
+| the EF logo | no keys are saved, or the percentage is switched off in Settings; gray while EcoPub is switched off |
 
 1. **AC1**, **AC2** and **On** / **Off** are switches: one click turns the real outlet on or
    off at once, without a question. Green means on.
@@ -112,9 +112,13 @@ Click the barrel in the menu bar to see your devices. It shows:
 | `no data` | connected, but its values could not be read |
 | `not available in API` | EcoFlow does not open this device to the API |
 
-**Settings…** -> **Devices in the menu** has a checkbox for every device. One switched off there
+**Settings…** -> **Devices** has a checkbox for every device. One switched off there
 is left out of the menu and of the charge in the menu bar. EcoPub still reads it, because it can
 be the device that knows the charge of a STREAM system. New devices are shown.
+
+**Battery percentage in the menu bar** in **Settings…** -> **General** shows the EF logo in place of the
+number and the bolt when you switch it off. The dash and the red warning stay, and the tooltip still names
+the charge.
 
 **Enabled**, under About in the menu and first in Settings, switches EcoPub off and on. While
 it is off, the icon is gray, no device is read and no command is sent. The outlets stay as they are.

@@ -13,6 +13,12 @@
    logo that no keys are saved.
 5. The icon is red with an exclamation mark while AC1 or AC2 of a connected STREAM battery in the menu is
    off.
+6. **Battery percentage in the menu bar**, a setting that shows the EF logo instead of the number when it is
+   off.
+
+### Changed
+
+1. Settings has three tabs: General, API and Devices.
 
 ### Fixed
 

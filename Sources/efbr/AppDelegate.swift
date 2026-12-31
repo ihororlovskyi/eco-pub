@@ -86,7 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private func observeModel() {
     withObservationTracking {
       if let button = statusItem.button {
-        StatusIcon.apply(model.indicator, to: button)
+        StatusIcon.apply(model.indicator, showsPercentage: model.showsPercentage, to: button)
       }
       settings.showEnabled()
       settings.showDevices()
