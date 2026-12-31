@@ -23,7 +23,8 @@ enum StatusIcon {
   /// A closed barrel with a rim. Charging opens its sides for a bolt. An outlet that is off wins over
   /// charging: an exclamation mark takes the place of the rim, and the mark is red. Without keys it
   /// holds the EF logo, which is gray while the app is off: #919191 on white, #6c6c6c on black.
-  static func image(_ state: State) -> NSImage {
+  /// The logo also stands in for a known charge the user does not want to see, without the sign of charging.
+  static func image(_ state: State, showsPercentage: Bool = true) -> NSImage {
     // Coordinates match the SVG of the design: origin at the top left.
     let image = NSImage(size: size, flipped: true) { rect in
       guard let context = NSGraphicsContext.current?.cgContext else { return false }
@@ -42,7 +43,7 @@ enum StatusIcon {
         context.strokePath()
       }
 
-      if case .charge(_, isCharging: true, outletOff: false) = state {
+      if showsPercentage, case .charge(_, isCharging: true, outletOff: false) = state {
         stroke(StatusIconOutline.openBarrel)
       } else {
         stroke(StatusIconOutline.barrel)
@@ -61,6 +62,10 @@ enum StatusIcon {
         stroke(StatusIconOutline.dash)
       case .charge(let level, let isCharging, let outletOff):
         if outletOff { context.translateBy(x: 0, y: 0.8) }
+        guard showsPercentage else {
+          stroke(StatusIconOutline.logo, width: 1.2)
+          break
+        }
         context.addPath(StatusIconOutline.reading(level, bolt: isCharging && !outletOff))
         context.fillPath()
       }
@@ -91,8 +96,8 @@ enum StatusIcon {
   }
 
   @MainActor
-  static func apply(_ state: State, to button: NSButton) {
-    button.image = image(state)
+  static func apply(_ state: State, showsPercentage: Bool = true, to button: NSButton) {
+    button.image = image(state, showsPercentage: showsPercentage)
     button.title = ""
     button.imagePosition = .imageOnly
     let text = description(state)

@@ -69,7 +69,10 @@ import Testing
     for (name, model) in [("settings-empty", demo), ("settings-stored", mock), ("settings-many", many), ("settings-off", off)] {
       let settings = SettingsWindow(model: model, loginItem: MockLoginItem())
       settings.reload()
-      try content(name, settings.window)
+      for tab in SettingsWindow.Tab.allCases {
+        settings.select(tab)
+        try content("\(name)-\(tab.rawValue.lowercased())", settings.window)
+      }
     }
 
     let icon = testIcon()
@@ -111,12 +114,13 @@ import Testing
 
   /// One sheet of every state of the status item.
   private func menuBar(to directory: URL) throws {
-    let states: [StatusIcon.State] = [
+    var states: [(state: StatusIcon.State, showsPercentage: Bool)] = ([
       .noKey, .noData(outletOff: false), .off, .noData(outletOff: true),
     ] + [0, 9, 73, 100].map { .charge($0, isCharging: false, outletOff: false) } + [
       .charge(73, isCharging: true, outletOff: false), .charge(100, isCharging: true, outletOff: false),
       .charge(73, isCharging: false, outletOff: true), .charge(100, isCharging: true, outletOff: true),
-    ]
+    ]).map { ($0, true) }
+    states += [(.charge(73, isCharging: true, outletOff: false), false), (.charge(73, isCharging: false, outletOff: true), false)]
     let themes: [(String, NSAppearance.Name, NSColor, NSColor)] = [
       ("light", .aqua, .black, .white), ("dark", .darkAqua, .white, NSColor(white: 0.15, alpha: 1)),
     ]
@@ -135,7 +139,7 @@ import Testing
           paper.setFill()
           NSRect(origin: .zero, size: size).fill()
           for (index, state) in states.enumerated() {
-            let image = StatusIcon.image(state)
+            let image = StatusIcon.image(state.state, showsPercentage: state.showsPercentage)
             // Template images are tinted by the menu bar; do the same here.
             let tinted = !image.isTemplate ? image : NSImage(size: image.size, flipped: false) { rect in
               image.draw(in: rect)

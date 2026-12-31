@@ -8,10 +8,13 @@ import Observation
 final class AppModel {
   static let enabledKey = "enabled"
   static let hiddenKey = "hiddenDevices"
+  static let percentageKey = "showsPercentage"
   static let unreadableKeysMessage = "Couldn’t read the keys from Keychain. Showing sample devices."
 
   /// Switched off, the app reads no device and sends no command.
   private(set) var isEnabled: Bool
+  /// The icon in the menu bar holds the charge, or the EF logo instead of it.
+  private(set) var showsPercentage: Bool
   private(set) var devices: [DeviceSnapshot] = []
   /// Fingerprints of the devices left out of the menu. A new device is shown until it is hidden.
   private var hidden: Set<String>
@@ -56,6 +59,7 @@ final class AppModel {
     self.settleDelay = settleDelay
     self.defaults = defaults
     isEnabled = defaults.object(forKey: Self.enabledKey) as? Bool ?? true
+    showsPercentage = defaults.object(forKey: Self.percentageKey) as? Bool ?? true
     hidden = Set(defaults.stringArray(forKey: Self.hiddenKey) ?? [])
     skippedStore = forceDemo
     let stored = forceDemo ? .none : store.read()
@@ -140,6 +144,11 @@ final class AppModel {
     !isDemo && visibleDevices.contains { device in
       device.online && device.kind.isStreamBattery && device.outlets.contains { !$0.isOn }
     }
+  }
+
+  func setShowsPercentage(_ shows: Bool) {
+    showsPercentage = shows
+    defaults.set(shows, forKey: Self.percentageKey)
   }
 
   func setEnabled(_ enabled: Bool) {

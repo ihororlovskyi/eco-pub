@@ -118,11 +118,17 @@ class EcoPub:
 
   def settings(self):
     self.close_menu()
-    if not self.vm.element(BUNDLE, "AXCheckBox", "Launch at Login"):
+    if not self.vm.element(BUNDLE, "AXWindow", "EcoPub Settings"):
       self.menu("Settings…")
-    self.vm.wait_element(BUNDLE, "AXCheckBox", "Launch at Login")
+    self.vm.wait_element(BUNDLE, "AXWindow", "EcoPub Settings")
+
+  def tab(self, name):
+    """0.0.1 has everything on one page."""
+    if self.since((0, 0, 2)):
+      self.vm.press(BUNDLE, "AXButton", name)
 
   def checkbox(self, name):
+    self.tab("Devices" if name.startswith("Show ") else "General")
     return self.vm.wait_element(BUNDLE, "AXCheckBox", name)["value"] == "1"
 
   def set_checkbox(self, name, on):
@@ -132,11 +138,13 @@ class EcoPub:
     self.vm.wait_for(f"{name} is {'on' if on else 'off'}", lambda: self.checkbox(name) == on)
 
   def close_settings(self):
-    if self.vm.element(BUNDLE, "AXButton", "Cancel"):
+    if self.vm.element(BUNDLE, "AXWindow", "EcoPub Settings"):
+      self.tab("API")
       self.vm.press(BUNDLE, "AXButton", "Cancel")
 
   def enter_keys(self):
     self.settings()
+    self.tab("API")
     for field, text in (("Access key", ACCESS), ("Secret key", SECRET)):
       self.vm.ui("click", BUNDLE, "AXTextField", field)
       time.sleep(0.4)
@@ -323,6 +331,27 @@ def check_hidden(vm, app):
   return "VM Delta left the menu, the settings hold no serial number"
 
 
+def check_percentage(vm, app):
+  if not app.since((0, 0, 2)):
+    raise Skipped("the setting came with 0.0.2")
+  name = "Battery percentage in the menu bar"
+  before = app.status()
+  expect("73%" in before, f"icon: {before}")
+  app.set_checkbox(name, False)
+  for tab in ("API", "Devices", "General"):
+    app.tab(tab)
+    time.sleep(1)
+    vm.screenshot("settings-" + tab.lower())
+  app.close_settings()
+  stored = vm.run(f"defaults read {BUNDLE} showsPercentage").text.strip()
+  expect(app.status() == before, f"icon: {app.status()}")
+  vm.screenshot("no-percentage")
+  app.set_checkbox(name, True)
+  app.close_settings()
+  expect(stored == "0", f"stored: {stored}")
+  return "off and on again, the choice is stored and the icon still names the charge"
+
+
 def check_server_error(vm, app):
   vm.run(f"touch {REQUESTS}.fail")
   try:
@@ -420,6 +449,7 @@ def common_checks(report, vm, app, key, update_message, opened):
   check("outlet", "outlet off and on", lambda: check_outlet(vm, app), account)
   check("limit", "charging limit of a DELTA 2", lambda: check_charge_limit(vm, app), account)
   check("hidden", "device left out of the menu", lambda: check_hidden(vm, app), account)
+  check("percentage", "percentage left out of the icon", lambda: check_percentage(vm, app), account)
   check("error", "server error", lambda: check_server_error(vm, app), account)
   check("enabled", "Enabled switch", lambda: check_enabled(vm, app), account)
   check("restart", "restart with Launch at Login", lambda: check_restart(vm, app), [*account, f"{key}-hidden"])
@@ -508,6 +538,7 @@ def check_keychain_after_update(vm, app, facts):
   vm.screenshot("keychain-denied")
   app.settings()
   facts["Launch at Login after the update"] = "on" if app.checkbox("Launch at Login") else "off"
+  app.tab("API")
   vm.press(BUNDLE, "AXButton", "Forget keys")
   vm.wait_for("the keys are gone", lambda: vm.run(f"security find-generic-password -s {BUNDLE}", check=False).returncode != 0)
   if app.since((0, 0, 2)):
