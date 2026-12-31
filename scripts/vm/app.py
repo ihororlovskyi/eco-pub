@@ -135,4 +135,11 @@ class App:
     self.vm.wait_for(f"{name} is {value}", lambda: self.vm.element(self.bundle, "AXCheckBox", name)["value"] == value)
 
   def start_at_login(self):
+    if not self.running():
+      self.vm.run(f"open '{self.path}'")
+      # A new build asks for the Keychain before it has a menu.
+      question = lambda: self.vm.element(AGENT, "AXButton", "Deny")
+      self.vm.wait_for("the icon or the question", lambda: question() or self.vm.element(self.bundle, "AXMenuBarItem", ""), 30)
+      if question():
+        deny_keychain(self.vm)
     self.switch("Launch at Login", True)
