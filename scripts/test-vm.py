@@ -498,10 +498,10 @@ def upgrade(vm, app, archive, version):
   return "brew upgrade" + (", which waits at the Gatekeeper warning until the user closes it" if running else "")
 
 
-def place(vm, app, archive, info):
+def place(vm, app, archive, updated):
   """The candidate is there, whether or not brew sees a newer version in it. Its functions are tested either way."""
-  if app.info() == info:
-    return "by the update"
+  if updated:
+    return "by the update, for which brew checked the sum of the archive"
   vm.run("pkill -x efbr", check=False)
   vm.wait_for("the app quits", lambda: not app.running())
   path = vm.put(archive, "candidate.zip")
@@ -650,7 +650,8 @@ def run(args, output, work):
     if report.result("stable-restart") == "passed":
       before = plistlib.loads(vm.run(f"defaults export {BUNDLE} -").stdout)
     report.check("candidate-update", "candidate: update with Homebrew", lambda: upgrade(vm, app, archive, version), ["stable-install"])
-    report.check("candidate-install", "candidate: installed", lambda: place(vm, app, archive, info), ["stable-install"])
+    report.check("candidate-install", "candidate: installed", lambda: place(
+      vm, app, archive, report.result("candidate-update") == "passed"), ["stable-install"])
     report.check("candidate-version", "candidate: version and commit",
                  lambda: check_version(vm, app, facts, "candidate", commit), ["candidate-install"])
     report.check("candidate-signature", "candidate: signature", lambda: check_signature(vm), ["candidate-install"])

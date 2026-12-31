@@ -3,7 +3,7 @@ import json
 import time
 
 from auth import AGENT, allowed_item, deny_keychain
-from tartvm import Failed, VM
+from tartvm import Failed, Skipped, VM
 
 
 class App:
@@ -111,6 +111,14 @@ class App:
     self.vm.wait_for("the message in the menu", lambda: self.UNREADABLE in self.texts())
     self.authorize()
     return "reads an item it may read; asked for the old one it is denied, says so, and takes the keys again"
+
+  def for_person(self):
+    """In a window: the question of the Keychain about a new build stays open."""
+    self.quit()
+    self.vm.run(f"open '{self.path}'")
+    self.vm.wait_element(AGENT, "AXButton", "Deny", 30)
+    raise Skipped("macOS asks in the window whether the new build may read the keys. Type the password of the user of the VM there "
+                  "(TART_USER_PASSWORD of .env/.env, never the one of this Mac) and choose Always Allow")
 
   def settings(self):
     self.open()
