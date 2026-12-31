@@ -29,6 +29,9 @@ QUOTAS = {
   "BK12VMTEST000002": {"cmsBattSoc": 0.0, "relay2Onoff": True, "relay3Onoff": True, "gridConnectionPower": -409.6},
   "R331VMTEST000003": {"pd.soc": 64, "pd.wattsInSum": 840, "pd.wattsOutSum": 45, "mppt.cfgChgWatts": 800, "mppt.inWatts": 0},
 }
+# What a command holds besides sn and params. Anything else is refused, as an unknown command.
+STREAM_COMMAND = {"cmdId": 17, "cmdFunc": 254, "dirDest": 1, "dirSrc": 1, "dest": 2, "needAck": True}
+DELTA_COMMAND = {"moduleType": 5, "operateType": "acChgCfg"}
 RELAYS = {"cfgRelay2Onoff": "relay2Onoff", "cfgRelay3Onoff": "relay3Onoff"}
 LOCK = threading.Lock()
 
@@ -86,11 +89,13 @@ class Handler(BaseHTTPRequestHandler):
       return {"code": "1006", "message": "current device is not allowed to get device info"}
     if method == "PUT":
       wanted = parameters.get("params", {})
-      if parameters.get("operateType") == "acChgCfg":
+      command = {key: value for key, value in parameters.items() if key not in ("sn", "params")}
+      if sn.startswith("BK") and command == STREAM_COMMAND and wanted and set(wanted) <= set(RELAYS):
+        QUOTAS[sn].update({RELAYS[key]: value for key, value in wanted.items()})
+      elif sn.startswith("R331") and command == DELTA_COMMAND and set(wanted) == {"chgWatts", "chgPauseFlag"}:
         QUOTAS[sn]["mppt.cfgChgWatts"] = wanted["chgWatts"]
-      for key, value in wanted.items():
-        if key in RELAYS:
-          QUOTAS[sn][RELAYS[key]] = value
+      else:
+        return {"code": "400", "message": "unknown command"}
       return {"code": "0", "message": "Success"}
     return {"code": "0", "data": QUOTAS[sn]}
 

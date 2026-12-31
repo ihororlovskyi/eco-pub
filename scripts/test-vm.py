@@ -32,6 +32,7 @@ SERVER = "api-e.ecoflow.com"
 GATEKEEPER = "com.apple.coreservices.uiagent"
 KEYCHAIN = "com.apple.SecurityAgent"
 ESCAPE = 53
+MACOS = "14"
 # Reported as skipped in every run, so that nobody takes them for tested.
 LIMITS = {
   "vm-devices": ("real devices and the real EcoFlow server", "the VM gets no real keys, only a made-up account"),
@@ -266,8 +267,8 @@ def check_outlet(vm, app):
     vm.wait_for("the device is read after the command", lambda: [
       item["method"] for item in app.requests()[before:]].count("GET") >= 4)
     sent = [item["parameters"] for item in app.requests()[before:] if item["method"] == "PUT"]
-    expect([(item["sn"], item["params"]) for item in sent] == [("BK12VMTEST000002", {"cfgRelay2Onoff": target == "on"})],
-           f"commands: {sent}")
+    expect(sent == [{"sn": "BK12VMTEST000002", "cmdId": 17, "cmdFunc": 254, "dirDest": 1, "dirSrc": 1, "dest": 2,
+                     "needAck": True, "params": {"cfgRelay2Onoff": target == "on"}}], f"commands: {sent}")
     vm.wait_for("the button can be pressed", lambda: vm.element(BUNDLE, "AXButton", f"VM Pro AC1 {target}")["enabled"] == "1")
     if app.since((0, 0, 2)):
       app.wait_status(CHARGE + (", an outlet is off" if target == "off" else ""))
@@ -298,7 +299,8 @@ def check_charge_limit(vm, app):
   sent = [index for index, item in enumerate(after) if item["method"] == "PUT"]
   expect(len(sent) == 1, f"{len(sent)} commands")
   command = after[sent[0]]["parameters"]
-  expect((command["sn"], command["params"]) == (STATION, {"chgWatts": target, "chgPauseFlag": 255}), f"command: {command}")
+  expect(command == {"sn": STATION, "moduleType": 5, "operateType": "acChgCfg",
+                     "params": {"chgWatts": target, "chgPauseFlag": 255}}, f"command: {command}")
   expect(any(item["path"].endswith("/quota/all") and item["parameters"].get("sn") == STATION for item in after[sent[0] + 1:]),
          "the device was not read after the command")
   return f"{title} -> {target} W, one command, confirmed by a reading"
@@ -366,16 +368,18 @@ def check_files(vm):
   errors = f"{GUEST_DIR}/grep.errors"
   # Two files that must be found show that the search itself works.
   canaries = vm.run(f'for d in ~/Library/Caches "$(getconf DARWIN_USER_TEMP_DIR)"; do f="${{d%/}}/{CANARY}"; echo {CANARY} > "$f"; echo "$f"; done').text.split("\n")
-  search = vm.run(f"LC_ALL=C grep -rlaE '{ACCESS}|{SECRET}|{SERIALS}|{CANARY}' ~/Library /private/var/folders 2>{errors}", check=False,
-                  timeout=180)
+  # As root, because macOS keeps folders of its services from the user.
+  search = vm.run(f"sudo -n env LC_ALL=C grep -rlaE '{ACCESS}|{SECRET}|{SERIALS}|{CANARY}' \"$HOME/Library\" /private/var/folders "
+                  f"2>{errors}", check=False, timeout=180)
   found = {re.sub("^/private", "", path) for path in search.stdout.decode().splitlines()}
   expected = {re.sub("^/private", "", path) for path in canaries}
   expect(expected <= found, f"the search missed {expected - found}, exit {search.returncode}")
   expect(found == expected, f"found in: {found - expected}")
-  unread = vm.run(f"cat {errors}").text.splitlines()
-  own = [line for line in unread if re.search("efbr|EcoPub", line)]
-  expect(not own, f"not readable: {own}")
-  return f"no key and no serial number in the files of the user, {len(unread)} folders of macOS could not be read"
+  # A file can go away during the search. Anything else that was not read leaves the answer open.
+  unread = [line for line in vm.run(f"cat {errors}").text.splitlines() if not line.endswith("No such file or directory")]
+  if unread:
+    raise Skipped(f"{len(unread)} places could not be read, the first: {unread[0]}")
+  return "no key and no serial number in the library and the temporary folders, every file was read"
 
 
 def check_restart(vm, app):
@@ -412,6 +416,13 @@ def common_checks(report, vm, app, key, update_message, opened):
 
 
 # The whole life of an installation
+
+
+def check_guest(vm, facts):
+  facts["macOS"] = vm.run("sw_vers -productVersion; sw_vers -buildVersion").text.replace("\n", " ")
+  facts["SIP in the guest"] = vm.run("csrutil status").text.split(": ")[-1]
+  expect(facts["macOS"].startswith(MACOS + "."), f"macOS {facts['macOS']} instead of {MACOS}, the oldest one EcoPub supports")
+  return "macOS " + facts["macOS"]
 
 
 def install_stable(vm):
@@ -593,9 +604,7 @@ def run(args, output, work):
   try:
     vm.start()
     report.vm, report.on_failure = vm, app.evidence
-    facts["macOS"] = vm.run("sw_vers -productVersion; sw_vers -buildVersion").text.replace("\n", " ")
-    facts["SIP in the guest"] = vm.run("csrutil status").text.split(": ")[-1]
-
+    report.check("guest", "macOS of the VM", lambda: check_guest(vm, facts))
     report.check("candidate-paths", "candidate: no paths of this Mac", lambda: check_paths(archive, work))
     report.check("server", "made-up EcoFlow server", lambda: start_server(vm))
     report.check("stable-install", "stable: install with Homebrew", lambda: install_stable(vm))
