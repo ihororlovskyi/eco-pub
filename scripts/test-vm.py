@@ -498,6 +498,18 @@ def upgrade(vm, app, archive, version):
   return "brew upgrade" + (", which waits at the Gatekeeper warning until the user closes it" if running else "")
 
 
+def place(vm, app, archive, info):
+  """The candidate is there, whether or not brew sees a newer version in it. Its functions are tested either way."""
+  if app.info() == info:
+    return "by the update"
+  vm.run("pkill -x efbr", check=False)
+  vm.wait_for("the app quits", lambda: not app.running())
+  path = vm.put(archive, "candidate.zip")
+  # The mark of a download, which brew sets too: Gatekeeper has to ask at the first open.
+  vm.run(f"rm -rf {APP} && ditto -x -k {path} /Applications && xattr -w com.apple.quarantine '0081;00000000;Homebrew Cask;' {APP}")
+  return "straight from its archive, without brew"
+
+
 def check_kept(vm, before):
   after = plistlib.loads(vm.run(f"defaults export {BUNDLE} -").stdout)
   expect(before, "no settings before the update")
@@ -638,18 +650,21 @@ def run(args, output, work):
     if report.result("stable-restart") == "passed":
       before = plistlib.loads(vm.run(f"defaults export {BUNDLE} -").stdout)
     report.check("candidate-update", "candidate: update with Homebrew", lambda: upgrade(vm, app, archive, version), ["stable-install"])
+    report.check("candidate-install", "candidate: installed", lambda: place(vm, app, archive, info), ["stable-install"])
     report.check("candidate-version", "candidate: version and commit",
-                 lambda: check_version(vm, app, facts, "candidate", commit), ["candidate-update"])
-    report.check("candidate-signature", "candidate: signature", lambda: check_signature(vm), ["candidate-update"])
+                 lambda: check_version(vm, app, facts, "candidate", commit), ["candidate-install"])
+    report.check("candidate-signature", "candidate: signature", lambda: check_signature(vm), ["candidate-install"])
     report.check("candidate-settings", "candidate: settings kept by the update", lambda: check_kept(vm, before),
                  ["candidate-update", "stable-restart"])
-    report.check("candidate-open", "candidate: first open through Finder", lambda: open_past_gatekeeper(vm, app), ["candidate-update"])
+    report.check("candidate-open", "candidate: first open through Finder", lambda: open_past_gatekeeper(vm, app), ["candidate-install"])
     report.check("candidate-keychain", "candidate: Keychain after the update",
                  lambda: check_keychain_after_update(vm, app, facts), ["candidate-open", "stable-keys"])
     report.check("candidate-samples", "candidate: sample devices without keys", lambda: check_sample_devices(vm, app),
                  ["candidate-keychain"])
-    common_checks(report, vm, app, "candidate", "This version is newer than the latest release.", "candidate-open")
-    report.check("uninstall", "candidate: uninstall with Homebrew", lambda: uninstall(vm, app), ["candidate-update"])
+    newer = facts.get("stable version") != "v" + version
+    common_checks(report, vm, app, "candidate", "This version is newer than the latest release." if newer else
+                  "EcoPub is up to date.", "candidate-open")
+    report.check("uninstall", "candidate: uninstall with Homebrew", lambda: uninstall(vm, app), ["candidate-install"])
     report.check("installer", "candidate: install.sh from a clone",
                  lambda: check_installer(vm, app, source, commit, version, work), ["uninstall"])
     (output / "requests.log").write_text("".join(json.dumps(item) + "\n" for item in app.requests()))
