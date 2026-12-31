@@ -6,8 +6,10 @@ enum StatusIcon {
   static let size = NSSize(width: 22, height: 22)
 
   /// The charge is only in the title: the mark is the same for every level. It is gray while the
-  /// app is switched off: #919191 on white, #6c6c6c on black.
-  static func image(level: Int?, isEnabled: Bool = true) -> NSImage {
+  /// app is switched off: #919191 on white, #6c6c6c on black. It is red while an outlet is off.
+  static func image(level: Int?, isEnabled: Bool = true, outletOff: Bool = false) -> NSImage {
+    let isRed = isEnabled && outletOff
+    let ink: NSColor = isRed ? .systemRed : .black
     // Coordinates match the SVG of the design: origin at the top left.
     let image = NSImage(size: size, flipped: true) { rect in
       let context = NSGraphicsContext.current?.cgContext
@@ -48,7 +50,7 @@ enum StatusIcon {
       letters.append(right)
       letters.lineWidth = 1.2
 
-      NSColor.black.setStroke()
+      ink.setStroke()
       for path in [outline, letters] {
         path.lineCapStyle = .round
         path.lineJoinStyle = .round
@@ -56,7 +58,7 @@ enum StatusIcon {
       }
 
       // Lighter than the mark, and as gray as the rest of it while the app is off.
-      NSColor.black.withAlphaComponent(isEnabled ? 0.55 : 1).setFill()
+      ink.withAlphaComponent(isEnabled ? 0.55 : 1).setFill()
       let rivets: [(x: CGFloat, y: CGFloat)] = [
         (2.531, 3.054), (1.292, 5.78), (0.631, 8.7), (0.491, 11.691), (0.836, 14.666), (1.694, 17.535), (3.067, 20.196),
       ]
@@ -67,8 +69,9 @@ enum StatusIcon {
       }
       return true
     }
-    image.isTemplate = true
-    image.accessibilityDescription = description(level: level, isEnabled: isEnabled)
+    // The menu bar paints over the color of a template.
+    image.isTemplate = !isRed
+    image.accessibilityDescription = description(level: level, isEnabled: isEnabled, outletOff: outletOff)
     return image
   }
 
@@ -76,19 +79,20 @@ enum StatusIcon {
     level.map { "\($0)%" } ?? ""
   }
 
-  static func description(level: Int?, isEnabled: Bool = true) -> String {
+  static func description(level: Int?, isEnabled: Bool = true, outletOff: Bool = false) -> String {
     guard isEnabled else { return "EcoPub, off" }
-    return level.map { "EcoPub, lowest battery \($0)%" } ?? "EcoPub, battery level unavailable"
+    let charge = level.map { "EcoPub, lowest battery \($0)%" } ?? "EcoPub, battery level unavailable"
+    return outletOff ? charge + ", an outlet is off" : charge
   }
 
   @MainActor
-  static func apply(level: Int?, isEnabled: Bool = true, to button: NSButton) {
+  static func apply(level: Int?, isEnabled: Bool = true, outletOff: Bool = false, to button: NSButton) {
     let level = isEnabled ? level : nil
-    button.image = image(level: level, isEnabled: isEnabled)
+    button.image = image(level: level, isEnabled: isEnabled, outletOff: outletOff)
     button.title = title(level: level)
     button.font = .monospacedDigitSystemFont(ofSize: NSFont.menuBarFont(ofSize: 0).pointSize, weight: .regular)
     button.imagePosition = level == nil ? .imageOnly : .imageLeading
-    let text = description(level: level, isEnabled: isEnabled)
+    let text = description(level: level, isEnabled: isEnabled, outletOff: outletOff)
     button.toolTip = text
     button.setAccessibilityLabel(text)
   }

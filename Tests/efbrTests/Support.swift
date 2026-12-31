@@ -70,6 +70,14 @@ actor MockAPI: EcoFlowAPI {
     stations.append(("R331MOCK\(stations.count)", level, product))
   }
 
+  private var chargeLimit = 1200
+
+  func setChargeLimit(sn: String, watts: Int) async throws {
+    if let failure { throw failure }
+    commands.append("\(sn) limit \(watts)")
+    chargeLimit = watts
+  }
+
   private var deviceName: String?
 
   func rename(_ name: String) { deviceName = name }
@@ -94,7 +102,7 @@ actor MockAPI: EcoFlowAPI {
     if refused.contains(sn) { throw EcoFlowError.api(code: "1006", message: "") }
     if sn.hasPrefix("BK01") { return ["powGetPvSum": .number(300)] }
     if let station = stations.first(where: { $0.sn == sn }) {
-      return ["pd.soc": .number(station.level), "pd.wattsOutSum": .number(92)]
+      return ["pd.soc": .number(station.level), "pd.wattsOutSum": .number(92), "mppt.cfgChgWatts": .number(Double(chargeLimit))]
     }
     let level = levels[Int(String(sn.last!))!].0
     var quotas: [String: JSONValue] = ["relay2Onoff": .bool(relayOn), "relay3Onoff": .bool(false), "powGetSchuko1": .number(240)]

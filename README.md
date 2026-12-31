@@ -10,9 +10,9 @@ the working name `efbr`.
 
 ![EcoPub menu in demo mode](docs/screenshot.png)
 
-Status: 0.0.1. Reading and switching are built on the official EcoFlow IoT Open API.
-Both have been checked with a real STREAM system of several batteries, and reading also with
-a DELTA 2 and a RIVER 2 Pro.
+Status: 0.0.2. Reading and switching are built on the official EcoFlow IoT Open API.
+Both have been checked with a real STREAM system of several batteries, reading also with
+a DELTA 2 and a RIVER 2 Pro, and the charging limit with a DELTA 2.
 
 ## Requirements
 
@@ -41,7 +41,8 @@ clone, run `./install.sh uninstall` first.
 brew update && brew upgrade --cask eco-pub
 ```
 
-After an update macOS may ask again to let EcoPub read its Keychain item: allow it.
+After an update macOS asks again to let EcoPub read its Keychain item: allow it. It also switches
+**Launch at Login** off: switch it on again in **Settings…**.
 
 </details>
 
@@ -91,12 +92,15 @@ Click the EF icon to see your devices.
 
 1. **AC1**, **AC2** and **On** / **Off** are switches: one click turns the real outlet on or
    off at once, without a question. Green means on.
-2. The devices are read every 60 seconds. The round arrow beside **Updated** reads them now.
-3. The line under the name of a device says:
+2. The EF icon is red while AC1 or AC2 of a connected STREAM battery in the menu is off.
+3. **AC charging limit** under a DELTA 2 sets how fast it charges from the grid, 200 to 1200 W.
+4. The devices are read every 60 seconds. The round arrow beside **Updated** reads them now.
+5. The line under the name of a device says:
 
 | Text | Meaning |
 | --- | --- |
-| `64% · 45 W out` | charge of a DELTA or RIVER and the power it gives |
+| `64% · 840 W in · 45 W out` | charge of a DELTA, a RIVER or the whole STREAM system, the power that enters it and the power it gives |
+| `620 W in` | power through the plug of one STREAM battery, with what goes on to its outlets |
 | `offline` | EcoFlow says that the device is not connected |
 | `no data` | connected, but its values could not be read |
 | `not available in API` | EcoFlow does not open this device to the API |
@@ -111,13 +115,16 @@ it is off, the icon is gray, no device is read and no command is sent. The outle
 ## Limits
 
 1. The API gives one charge for a whole STREAM system, not one for each battery. EcoPub shows it
-   only beside the icon in the menu bar, not under the names of the batteries.
+   beside the icon in the menu bar and in the **STREAM system** row, not under the names of the
+   batteries. The powers of the batteries do not add up to the one of the system when one battery is
+   plugged into another.
 2. The charge comes from the main device of the system. While that one is offline or gives no
    answer, the menu bar shows no number.
 3. Which devices the API opens is up to EcoFlow. One with `not available in API` can still work
    in the EcoFlow app; EcoPub cannot read or switch it.
-4. A DELTA or RIVER open to the API shows its charge and output; EcoPub does not switch its
-   outlets. Its charge reaches the menu bar only when the menu has no STREAM battery that the
+4. A DELTA or RIVER open to the API shows its charge and power; EcoPub does not switch its
+   outlets. The charging limit can be set only on a DELTA 2, and its Optimized and Quiet modes are only
+   in the EcoFlow app. Its charge reaches the menu bar only when the menu has no STREAM battery that the
    API opens.
 5. EcoPub needs the internet and the EcoFlow cloud: there is no local connection.
 
@@ -142,7 +149,8 @@ scripts/bundle.sh --release    # build/release/EcoPub-v<version>.zip
 2. A STREAM outlet switch sends `PUT /iot-open/sign/device/quota` with
    `cfgRelay2Onoff` (AC1) or `cfgRelay3Onoff` (AC2) to that device's own serial number; a
    smart plug switch sends `WN511_SOCKET_SET_PLUG_SWITCH_MESSAGE`.
-3. Every request is signed with HMAC-SHA256 as the platform documents.
+3. The charging limit of a DELTA 2 is sent as `acChgCfg` with `chgWatts`.
+4. Every request is signed with HMAC-SHA256 as the platform documents.
 
 The API client lives in `Sources/EcoFlowKit` behind the `EcoFlowAPI` protocol; the demo
 implements the same protocol.

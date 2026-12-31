@@ -19,6 +19,20 @@ public enum CommandBuilder {
     }
   }
 
+  /// The limits the EcoFlow app allows for AC charging of a DELTA 2, in watts.
+  public static let chargeLimits = 200...1200
+
+  /// AC charging limit of a DELTA 2. 255 leaves the charging pause as it is.
+  public static func setChargeLimit(sn: String, watts: Int) throws -> [String: JSONValue] {
+    guard chargeLimits.contains(watts) else { throw EcoFlowError.unsupported("charging at \(watts) W") }
+    return [
+      "sn": .string(sn),
+      "moduleType": .number(5),
+      "operateType": .string("acChgCfg"),
+      "params": .object(["chgWatts": .number(Double(watts)), "chgPauseFlag": .number(255)]),
+    ]
+  }
+
   static func streamConfig(sn: String, params: [String: JSONValue]) -> [String: JSONValue] {
     [
       "sn": .string(sn),

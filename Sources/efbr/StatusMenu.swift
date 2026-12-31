@@ -62,8 +62,11 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     if visible.isEmpty, !model.devices.isEmpty {
       menu.addItem(noteItem("All devices are hidden. Choose them in Settings…"))
     }
+    let systems = model.streamSystems
+    for system in systems { menu.addItem(systemItem(system, isOnly: systems.count == 1)) }
     for (index, device) in visible.enumerated() {
-      menu.addItem(deviceItem(device, hasDivider: index > 0))
+      menu.addItem(deviceItem(device, hasDivider: index > 0 || !systems.isEmpty))
+      if let limit = device.chargeLimit { menu.addItem(chargeLimitItem(device, limit: limit)) }
     }
     if let error = model.lastError { menu.addItem(noteItem(error, color: .systemRed)) }
     menu.addItem(.separator())
@@ -195,14 +198,20 @@ final class StatusMenu: NSObject, NSMenuDelegate {
   }
 
   /// The line under the name of a device. The power of an outlet is on its button, and the charge
-  /// of a STREAM system is only in the menu bar: it belongs to no single battery.
+  /// of a STREAM system is in a row of its own: it belongs to no single battery.
   static func reading(for device: DeviceSnapshot) -> String {
-    if device.kind == .powerStation {
-      let charge = device.batteryPercent.map { "\(Int($0.rounded()))%" }
-      let output = device.outputWatts.map { "\(Int($0.rounded())) W out" }
-      return [charge, output].compactMap { $0 }.joined(separator: " · ")
-    }
-    return device.kind == .smartPlug ? "Smart plug" : ""
+    if device.kind == .smartPlug { return "Smart plug" }
+    return reading(charge: device.kind == .powerStation ? device.batteryPercent : nil,
+                   input: device.inputWatts, output: device.outputWatts)
+  }
+
+  static func reading(for system: StreamSystem) -> String {
+    reading(charge: system.batteryPercent, input: system.inputWatts, output: system.outputWatts)
+  }
+
+  private static func reading(charge: Double?, input: Double?, output: Double?) -> String {
+    let parts = [(charge, "%"), (input, " W in"), (output, " W out")]
+    return parts.compactMap { value, unit in value.map { "\(Int($0.rounded()))\(unit)" } }.joined(separator: " · ")
   }
 
   static func problem(of device: DeviceSnapshot) -> String? {
@@ -212,7 +221,11 @@ final class StatusMenu: NSObject, NSMenuDelegate {
   }
 
   private static func symbol(for device: DeviceSnapshot) -> String? {
-    guard device.kind == .powerStation, let battery = device.batteryPercent else { return device.kind == .smartPlug ? "powerplug" : nil }
+    if device.kind == .smartPlug { return "powerplug" }
+    return device.kind == .powerStation ? device.batteryPercent.map(symbol(charge:)) : nil
+  }
+
+  private static func symbol(charge battery: Double) -> String {
     switch battery {
     case ..<13: return "battery.0percent"
     case ..<38: return "battery.25percent"
@@ -222,8 +235,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
   }
 
-  private func deviceItem(_ device: DeviceSnapshot, hasDivider: Bool) -> NSMenuItem {
-    let name = Views.label(device.name, size: 13)
+  /// A name with its readings under it.
+  private func textStack(_ title: String, symbol: String?, reading: String, problem: String? = nil) -> NSStackView {
+    let name = Views.label(title, size: 13)
     name.font = .systemFont(ofSize: 13, weight: .medium)
     name.lineBreakMode = .byTruncatingTail
     // A long name is cut off instead of widening the whole menu.
@@ -231,24 +245,64 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     name.widthAnchor.constraint(lessThanOrEqualToConstant: 170).isActive = true
 
     var details: [NSView] = []
-    if let symbol = Self.symbol(for: device),
+    if let symbol,
        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
          .withSymbolConfiguration(.init(pointSize: 11, weight: .regular)) {
       let view = NSImageView(image: image)
       view.contentTintColor = .secondaryLabelColor
       details.append(view)
     }
-    let reading = Self.reading(for: device)
     if !reading.isEmpty { details.append(Views.label(reading, size: 11, color: .secondaryLabelColor)) }
-    if let problem = Self.problem(of: device) {
-      details.append(Views.label(problem, size: 11, color: .systemOrange))
-    }
+    if let problem { details.append(Views.label(problem, size: 11, color: .systemOrange)) }
     let line = NSStackView(views: details)
     line.spacing = 4
     let text = NSStackView(views: details.isEmpty ? [name] : [name, line])
     text.orientation = .vertical
     text.alignment = .leading
     text.spacing = 2
+    return text
+  }
+
+  /// The charge and power of a whole STREAM system, above its batteries.
+  private func systemItem(_ system: StreamSystem, isOnly: Bool) -> NSMenuItem {
+    let main = model.devices.first { $0.sn == system.id }?.name
+    let title = isOnly ? "STREAM system" : "System of \(main ?? "STREAM")"
+    let reading = Self.reading(for: system)
+    let text = textStack(title, symbol: system.batteryPercent.map(Self.symbol(charge:)), reading: reading,
+                         problem: system.batteryPercent == nil ? "no data" : nil)
+    let item = viewItem(MenuRowView(views: [text, spacer()], height: 46))
+    item.setAccessibilityLabel("\(title) \(reading)")
+    return item
+  }
+
+  /// What a choice of the submenu was drawn from, like `OutletClick`.
+  private struct LimitClick {
+    let device: DeviceSnapshot
+    let watts: Int
+    let account: Int
+  }
+
+  private func chargeLimitItem(_ device: DeviceSnapshot, limit: Int) -> NSMenuItem {
+    let submenu = NSMenu()
+    submenu.autoenablesItems = false
+    let isEnabled = device.online && !model.refreshFailed && !model.isChargeLimitPending(device)
+    // A limit set in the EcoFlow app can lie between the steps.
+    for watts in Set(stride(from: 200, through: 1200, by: 200)).union([limit]).sorted() {
+      let choice = item("\(watts) W", #selector(limitChosen(_:)))
+      choice.state = watts == limit ? .on : .off
+      choice.isEnabled = isEnabled
+      choice.representedObject = LimitClick(device: device, watts: watts, account: model.account)
+      submenu.addItem(choice)
+    }
+    let parent = NSMenuItem(title: "AC charging limit: \(limit) W", action: nil, keyEquivalent: "")
+    parent.submenu = submenu
+    parent.isEnabled = isEnabled
+    return parent
+  }
+
+  private func deviceItem(_ device: DeviceSnapshot, hasDivider: Bool) -> NSMenuItem {
+    let text = textStack(device.name, symbol: Self.symbol(for: device), reading: Self.reading(for: device),
+                         problem: Self.problem(of: device))
     text.alphaValue = device.online ? 1 : 0.55
 
     let buttons = device.outlets.map { outlet in
@@ -268,6 +322,11 @@ final class StatusMenu: NSObject, NSMenuDelegate {
   @objc private func outletClicked(_ sender: OutletButton) {
     let click = sender.click
     Task { await model.toggle(click.device, click.outlet, account: click.account) }
+  }
+
+  @objc private func limitChosen(_ sender: NSMenuItem) {
+    guard let click = sender.representedObject as? LimitClick else { return }
+    Task { await model.setChargeLimit(click.device, watts: click.watts, account: click.account) }
   }
 
   @objc private func toggleEnabled() { model.setEnabled(!model.isEnabled) }

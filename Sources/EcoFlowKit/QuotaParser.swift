@@ -22,7 +22,7 @@ public enum QuotaParser {
   public static func snapshot(device: DeviceListItem, quotas: [String: JSONValue]) -> DeviceSnapshot {
     let kind = kind(sn: device.sn, product: device.productName, quotas: quotas)
     var outlets: [Outlet] = []
-    var charge: Double?, output: Double?
+    var charge: Double?, input: Double?, output: Double?, limit: Int?
 
     // An outlet without a reported relay state is left out: unknown is not Off.
     func add(_ id: OutletID, _ key: String, watts: Double?) {
@@ -31,6 +31,10 @@ public enum QuotaParser {
 
     switch kind {
     case .streamWithTwoOutlets, .streamWithOneOutlet, .streamOther:
+      // Negative while the battery takes power from the grid.
+      if let plug = power(quotas["gridConnectionPower"]) {
+        if plug > 0 { output = plug } else { input = -plug }
+      }
       if kind == .streamWithTwoOutlets {
         add(.ac1, "relay2Onoff", watts: quotas["powGetSchuko1"]?.double)
         add(.ac2, "relay3Onoff", watts: quotas["powGetSchuko2"]?.double)
@@ -42,14 +46,43 @@ public enum QuotaParser {
       add(.plug, "2_1.switchSta", watts: quotas["2_1.watts"]?.double.map { $0 / 10 })
     case .powerStation:
       charge = level(quotas["pd.soc"])
-      output = quotas["pd.wattsOutSum"]?.double.flatMap { (0...100_000).contains($0) ? $0 : nil }
+      output = positivePower(quotas["pd.wattsOutSum"])
+      input = positivePower(quotas["pd.wattsInSum"])
+      // A RIVER 2 Pro sends no sum: its AC input is the whole input while the solar one is 0.
+      if quotas["pd.wattsInSum"] == nil, quotas["mppt.inWatts"]?.double == 0 {
+        input = positivePower(quotas["inv.inputWatts"])
+      }
+      // Other models have other limits and commands.
+      if device.productName == "DELTA 2" {
+        limit = positivePower(quotas["mppt.cfgChgWatts"]).flatMap { $0 > 0 ? Int($0.rounded()) : nil }
+      }
     case .streamMicroinverter, .other:
       break
     }
 
     var snapshot = DeviceSnapshot(sn: device.sn, name: device.name, online: device.online, kind: kind, batteryPercent: charge, outlets: outlets)
+    snapshot.inputWatts = input
     snapshot.outputWatts = output
+    snapshot.chargeLimit = limit
     return snapshot
+  }
+
+  /// The whole STREAM system, from the answer of its main device.
+  static func system(sn: String, quotas: [String: JSONValue]) -> StreamSystem {
+    var system = StreamSystem(id: sn, batteryPercent: systemLevel(quotas))
+    if let grid = power(quotas["powGetSysGrid"]) {
+      system.inputWatts = max(grid, 0) + (positivePower(quotas["powGetPvSum"]) ?? 0)
+      system.outputWatts = positivePower(quotas["powGetSysLoad"]).map { $0 + max(-grid, 0) }
+    }
+    return system
+  }
+
+  private static func power(_ value: JSONValue?) -> Double? {
+    value?.double.flatMap { abs($0) <= 100_000 ? $0 : nil }
+  }
+
+  private static func positivePower(_ value: JSONValue?) -> Double? {
+    power(value).flatMap { $0 >= 0 ? $0 : nil }
   }
 
   /// The charge of the whole STREAM system. Only the answer of its main device counts:

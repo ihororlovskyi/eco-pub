@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.0.2] - 2026-12-31
+
+### Added
+
+1. AC charging limit of a DELTA 2: 200 to 1200 W in steps of 200, in a submenu under the device.
+2. A row for the whole STREAM system with its charge and the power that enters and leaves it, and the
+   power through the plug of every STREAM battery.
+3. The power that enters a DELTA 2 or RIVER 2 Pro, beside the power it gives.
+4. The icon in the menu bar is red while AC1 or AC2 of a connected STREAM battery in the menu is off.
+
 ## [0.0.1] - 2026-12-29
 
 First public version.

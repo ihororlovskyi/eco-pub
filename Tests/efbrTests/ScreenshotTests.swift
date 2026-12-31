@@ -59,7 +59,7 @@ import Testing
     }
 
     // The picture of the README, without the candidate suffix.
-    let readme = StatusMenu(model: demo, versionTag: "v0.0.1")
+    let readme = StatusMenu(model: demo, versionTag: "v0.0.2")
     readme.rebuild()
     try SnapshotRenderer.png(of: SnapshotRenderer.preview(of: readme), appearance: .aqua, scale: 2)
       .write(to: directory.appendingPathComponent("readme-menu@2x.png"))
@@ -112,7 +112,9 @@ import Testing
   /// The status item as `[icon] NN%`, plus one sheet of every state.
   private func menuBar(to directory: URL) throws {
     // The last one is switched off.
-    let states: [(level: Int?, isEnabled: Bool)] = [(nil, true), (0, true), (50, true), (100, true), (nil, false)]
+    let states: [(level: Int?, isEnabled: Bool, outletOff: Bool)] = [
+      (nil, true, false), (0, true, false), (50, true, false), (100, true, false), (71, true, true), (nil, false, false),
+    ]
     for (theme, ink, paper) in [("light", NSColor.black, NSColor.white), ("dark", .white, NSColor(white: 0.15, alpha: 1))] {
       for scale in [1, 2] {
         let cell: CGFloat = 72
@@ -126,11 +128,11 @@ import Testing
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
         paper.setFill()
         NSRect(origin: .zero, size: size).fill()
-        for (index, (level, isEnabled)) in states.enumerated() {
+        for (index, (level, isEnabled, outletOff)) in states.enumerated() {
           let x = cell * CGFloat(index) + 6
-          let image = StatusIcon.image(level: level, isEnabled: isEnabled)
+          let image = StatusIcon.image(level: level, isEnabled: isEnabled, outletOff: outletOff)
           // Template images are tinted by the menu bar; do the same here.
-          let tinted = NSImage(size: image.size, flipped: false) { rect in
+          let tinted = !image.isTemplate ? image : NSImage(size: image.size, flipped: false) { rect in
             image.draw(in: rect)
             ink.set()
             rect.fill(using: .sourceIn)

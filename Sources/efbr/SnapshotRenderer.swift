@@ -49,7 +49,7 @@ enum SnapshotRenderer {
       } else {
         let title = Views.label(item.title, size: NSFont.menuFont(ofSize: 0).pointSize)
         view = MenuRowView(views: item.keyEquivalent.isEmpty
-          ? [title, spacer()]
+          ? [title, spacer()] + (item.hasSubmenu ? [Views.label("›", size: 13)] : [])
           : [title, spacer(), Views.label("⌘" + item.keyEquivalent.uppercased(), size: 13, color: .secondaryLabelColor)])
       }
       let wrapper = NSView(frame: NSRect(x: 0, y: 0, width: width, height: view.frame.height))
