@@ -364,15 +364,57 @@ import Testing
     }
   }
 
-  @Test func iconIsRedOnlyWhileEnabled() {
-    let button = NSButton()
-    StatusIcon.apply(level: 71, outletOff: true, to: button)
-    #expect(button.image?.isTemplate == false && button.image?.size == NSSize(width: 22, height: 22))
-    #expect(button.toolTip == "EcoPub, lowest battery 71%, an outlet is off")
-    StatusIcon.apply(level: 71, isEnabled: false, outletOff: true, to: button)
-    #expect(button.image?.isTemplate == true && button.toolTip == "EcoPub, off")
-    StatusIcon.apply(level: 71, to: button)
-    #expect(button.image?.isTemplate == true)
+  @Test func warningStaysWithoutACurrentCharge() async throws {
+    try await withDefaults("alarm-state") { defaults in
+      let api = MockAPI(levels: [(50, true)])
+      let model = account(api, defaults: defaults)
+      #expect(model.indicator == .noData(outletOff: false))
+      await model.refresh()
+      #expect(model.indicator == .charge(50, isCharging: false, outletOff: true))
+      await api.fail(.http(500))
+      await model.refresh()
+      #expect(model.indicator == .noData(outletOff: true))
+      model.setEnabled(false)
+      #expect(model.indicator == .off)
+    }
+  }
+}
+
+@MainActor
+@Suite struct IndicatorTests {
+  @Test func missingKeysDifferFromMissingData() async {
+    let empty = AppModel(store: MemoryStore(), startPolling: false)
+    #expect(empty.indicator == .noKey)
+    await empty.refresh()
+    #expect(empty.indicator == .noKey)
+    // The keys are there, but macOS did not give them.
+    let unreadable = AppModel(store: MemoryStore(.unreadable), startPolling: false)
+    await unreadable.refresh()
+    #expect(unreadable.indicator == .noData(outletOff: false))
+    // Nor does the sample mode know: it does not look for the keys.
+    let forced = AppModel(store: MemoryStore(.found(fakeCredentials)), forceDemo: true, startPolling: false)
+    await forced.refresh()
+    #expect(forced.indicator == .noData(outletOff: false))
+    forced.forgetKeys()
+    #expect(forced.indicator == .noKey)
+  }
+
+  /// The power of a whole STREAM system decides, because the charge is also the one of the system.
+  @Test func boltBelongsToTheShownBattery() async throws {
+    try await withDefaults("charging") { defaults in
+      let api = MockAPI(levels: [(76, true), (51, true)])
+      await api.setRelay(true)
+      let model = account(api, defaults: defaults)
+      await api.setPower("BK11MOCK0", grid: 1000, load: 100)
+      await model.refresh()
+      #expect(model.indicator == .charge(51, isCharging: false, outletOff: true))
+      await api.setPower("BK11MOCK1", grid: 1000, load: 100)
+      await model.refresh()
+      #expect(model.indicator == .charge(51, isCharging: true, outletOff: true))
+      await api.fail(.http(500))
+      await model.refresh()
+      #expect(model.indicator == .noData(outletOff: true))
+    }
   }
 }
 

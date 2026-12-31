@@ -8,7 +8,11 @@
 2. A row for the whole STREAM system with its charge and the power that enters and leaves it, and the
    power through the plug of every STREAM battery.
 3. The power that enters a DELTA 2 or RIVER 2 Pro, beside the power it gives.
-4. The icon in the menu bar is red while AC1 or AC2 of a connected STREAM battery in the menu is off.
+4. New icon in the menu bar with the charge inside the barrel, no longer beside it. A bolt and open sides
+   mean that the battery with this charge is charging. A dash means that the charge is not known, the EF
+   logo that no keys are saved.
+5. The icon is red with an exclamation mark while AC1 or AC2 of a connected STREAM battery in the menu is
+   off.
 
 ### Fixed
 

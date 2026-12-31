@@ -121,6 +121,23 @@ func quotas(_ name: String) throws -> [String: JSONValue] {
     #expect(read("RIVER 2 Pro", ["inv.inputWatts": .number(90)]).inputWatts == nil)
   }
 
+  @Test(arguments: [
+    (840, 45, true), (30, 0, true), (4279.3, 366, true),
+    // The power only passes through, or the difference is a loss.
+    (840, 840, false), (1000, 910, false), (15, 0, false), (0, 300, false), (0, 0, false),
+    (nil, 45, false), (840, nil, false),
+  ] as [(Double?, Double?, Bool)]) func chargingNeedsMoreInThanOut(_ input: Double?, _ output: Double?, _ isCharging: Bool) {
+    #expect(StreamSystem(id: "a", batteryPercent: 50, inputWatts: input, outputWatts: output).isCharging == isCharging)
+    var station = DeviceSnapshot(sn: "R331TEST", name: "s", online: true, kind: .powerStation, batteryPercent: 50, outlets: [])
+    station.inputWatts = input
+    station.outputWatts = output
+    #expect(station.isCharging == isCharging)
+    // The plug of one STREAM battery says nothing about the system its charge belongs to.
+    var stream = station
+    stream.kind = .streamWithTwoOutlets
+    #expect(!stream.isCharging)
+  }
+
   @Test func missingRelayStateIsNotShownAsOff() {
     let plug = DeviceListItem(sn: "HW52AAAA", name: "Smart Plug", online: true)
     #expect(QuotaParser.snapshot(device: plug, quotas: [:]).outlets.isEmpty)
