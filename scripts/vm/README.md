@@ -42,7 +42,7 @@ scripts/vm-test.sh run --profile ready      # starts from that VM instead of the
 ```
 
 `open` leaves the VM running and prints the command that stops and deletes it. With `--candidate` the question of the Keychain
-about the new build is open in its window. When macOS wants an approval of Launch at Login, the page
+about the new build is open in its window, unless macOS lets this build read the keys already. When macOS wants an approval of Launch at Login, the page
 for it is open. `prepare` keeps a stopped VM. Every other command deletes its VM, also after a failure or Control-C.
 
 `--profile ready` tests an update, a restart and an uninstall sooner. When that VM was made from a candidate, Homebrew installed
