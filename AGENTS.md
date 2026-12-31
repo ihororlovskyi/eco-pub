@@ -14,6 +14,11 @@ This repository holds EcoPub, a macOS menu bar app for EcoFlow STREAM devices. T
 1. The version of a build comes from the newest heading of `CHANGELOG.md`.
 1. Never commit EcoFlow access keys, secret keys or serial numbers of real devices. Test fixtures use
    made-up serial numbers.
+1. To test the app in a disposable macOS VM run `scripts/vm-test.sh run --candidate <.app or ZIP>` from
+   the root of this repository (`scripts/bundle.sh --release` builds the ZIP). It gives the app its
+   permissions in the VM without a password or a person; `open` keeps the VM in a window for a manual
+   check. It needs Tart and a checkout of macOS Hub, `ihororlovskyi/macos-aiassist`: on a new Mac start
+   with `scripts/vm-test.sh setup`. Requirements and limits are in `vm/README.md` of the hub.
 
 ## Git and replies
 
