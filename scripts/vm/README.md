@@ -45,7 +45,8 @@ scripts/vm-test.sh run --profile ready      # starts from that VM instead of the
 about the new build is open in its window. When macOS wants an approval of Launch at Login, the page
 for it is open. `prepare` keeps a stopped VM. Every other command deletes its VM, also after a failure or Control-C.
 
-`--profile ready` tests an update, a restart and an uninstall sooner. Its result is at best `INCOMPLETE`, because the installation
+`--profile ready` tests an update, a restart and an uninstall sooner. When that VM was made from a candidate, Homebrew installed
+nothing there, and the uninstall is skipped too. Its result is at best `INCOMPLETE`, because the installation
 and the first open are not in it.
 
 macOS allows two running VMs. When both places are taken the command names them and stops, or waits with `--wait MINUTES`. It
