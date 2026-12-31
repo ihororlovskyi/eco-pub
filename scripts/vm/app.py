@@ -34,6 +34,7 @@ class App:
   }
   # What no VM can show. A person checks it on a Mac, and no result here speaks about it.
   apart = ("the real EcoFlow server and real devices", "Allow in the Keychain question, which needs a password")
+  PERMISSIONS = ()
   ACCESS, SECRET = "vm-access-key", "vm-secret-key"
   # As the app stores them: account and value of its Keychain item.
   ACCOUNT, STORED = "open-api", json.dumps({"accessKey": ACCESS, "secretKey": SECRET, "region": "europe"})

@@ -23,12 +23,14 @@ import time
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent / "vm"))
 from tartvm import GUEST_DIR, Failed, Refused, Report, Skipped, VM, check_host, fingerprint, machines  # noqa: E402
+from vmtest import start_at_login  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = "/Applications/EcoPub.app"
 BUNDLE = "com.ihororlovskyi.efbr"
 CASK = "ihororlovskyi/tap/eco-pub"
-SERVER = "api-e.ecoflow.com"
+# Both addresses the app knows, so that not even a mistake in the choice of the server reaches EcoFlow.
+SERVER, GLOBAL_SERVER = "api-e.ecoflow.com", "api.ecoflow.com"
 GATEKEEPER = "com.apple.coreservices.uiagent"
 KEYCHAIN = "com.apple.SecurityAgent"
 ESCAPE = 53
@@ -39,7 +41,7 @@ LIMITS = {
   "vm-keychain-allow": ("Allow in the Keychain question after an update", "it needs a password, and the script never types one"),
   "vm-certificate": ("a candidate signed with the certificate of the owner", "the certificate does not go into a VM or a test"),
   "vm-terminal": ("Run in Terminal for an available update", "the released version is the newest one here"),
-  "vm-global-server": ("the global server", "only the European address leads to the made-up server"),
+  "vm-global-server": ("the global server", "its address leads to the made-up server too, but no check chooses it"),
 }
 REQUESTS = f"{GUEST_DIR}/requests.log"
 # The made-up account of vm/fake-ecoflow.py.
@@ -50,6 +52,7 @@ CANARY = "vm-test-canary"
 
 class EcoPub:
   """The installed app as its user sees it."""
+  bundle = BUNDLE
 
   def __init__(self, vm):
     self.vm = vm
@@ -119,6 +122,9 @@ class EcoPub:
 
   def checkbox(self, name):
     return self.vm.wait_element(BUNDLE, "AXCheckBox", name)["value"] == "1"
+
+  def start_at_login(self):
+    self.set_checkbox("Launch at Login", True)
 
   def set_checkbox(self, name, on):
     self.settings()
@@ -285,9 +291,16 @@ def check_charge_limit(vm, app):
   expect(title, "no charging limit under the DELTA 2")
   target = 600 if "400" in title else 400
   before = len(app.requests())
+  opened = lambda: any(item.get("title") == f"{target} W" and item["w"] > 0 for item in app.items())
   vm.press(BUNDLE, "AXMenuItem", title)
-  vm.wait_for("the submenu opens", lambda: any(
-    item.get("title") == f"{target} W" and item["w"] > 0 for item in app.items()))
+  try:
+    vm.wait_for("the submenu opens", opened, 10)
+    again = ""
+  except Failed:
+    # A press right when a reading arrives selects the row only.
+    vm.press(BUNDLE, "AXMenuItem", title)
+    vm.wait_for("the submenu opens", opened, 10)
+    again = ", the submenu opened with the second press"
   choices = [item["title"] for item in app.items() if re.fullmatch(r"\d+ W", item.get("title", ""))]
   expect(choices == [f"{watts} W" for watts in range(200, 1201, 200)], f"choices: {choices}")
   vm.screenshot("charge-limit")
@@ -304,7 +317,7 @@ def check_charge_limit(vm, app):
                      "params": {"chgWatts": target, "chgPauseFlag": 255}}, f"command: {command}")
   expect(any(item["path"].endswith("/quota/all") and item["parameters"].get("sn") == STATION for item in after[sent[0] + 1:]),
          "the device was not read after the command")
-  return f"{title} -> {target} W, one command, confirmed by a reading"
+  return f"{title} -> {target} W, one command, confirmed by a reading" + again
 
 
 def check_hidden(vm, app):
@@ -388,7 +401,7 @@ def check_files(vm):
 
 
 def check_restart(vm, app):
-  app.set_checkbox("Launch at Login", True)
+  start_at_login(vm, app)
   app.close_settings()
   before = len(app.requests())
   vm.reboot()
@@ -443,7 +456,7 @@ def start_server(vm):
 $o req -x509 -newkey rsa:2048 -nodes -days 30 -keyout ca.key -out ca.pem -subj '/CN=EcoPub VM Test CA' \\
   -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign &&
 $o req -newkey rsa:2048 -nodes -keyout server.key -out server.csr -subj /CN={SERVER} &&
-printf 'subjectAltName=DNS:{SERVER}\\nextendedKeyUsage=serverAuth\\nbasicConstraints=CA:FALSE\\n' > server.ext &&
+printf 'subjectAltName=DNS:{SERVER},DNS:{GLOBAL_SERVER}\\nextendedKeyUsage=serverAuth\\nbasicConstraints=CA:FALSE\\n' > server.ext &&
 $o x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 30 -extfile server.ext -out server.pem""")
   try:
     vm.run(f"sudo -n security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain {GUEST_DIR}/ca.pem", timeout=30)
@@ -453,7 +466,7 @@ $o x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 30 -e
   daemon = vm.write("daemon.plist", plistlib.dumps(
     {"Label": "vm-test.fake-ecoflow", "ProgramArguments": arguments, "RunAtLoad": True, "KeepAlive": True}).decode())
   target = "/Library/LaunchDaemons/vm-test.fake-ecoflow.plist"
-  vm.run(f"echo '127.0.0.1 {SERVER}' | sudo -n tee -a /etc/hosts >/dev/null && sudo -n dscacheutil -flushcache && "
+  vm.run(f"echo '127.0.0.1 {SERVER} {GLOBAL_SERVER}' | sudo -n tee -a /etc/hosts >/dev/null && sudo -n dscacheutil -flushcache && "
          f"sudo -n install -o root -g wheel -m 644 {daemon} {target} && sudo -n launchctl bootstrap system {target}")
   vm.wait_for("the made-up server answers", lambda: "signature is wrong" in vm.run(
     f"curl -s https://{SERVER}/iot-open/sign/device/list", check=False).text)

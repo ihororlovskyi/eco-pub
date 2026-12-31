@@ -71,7 +71,7 @@ the same fields in both, `contract`, `app`, `kind`, `verdict`, `exit code`, `ver
 
 ## The made-up EcoFlow account
 
-`fake-ecoflow.py` answers inside the VM under the name `api-e.ecoflow.com`, with a certificate that only this VM
+`fake-ecoflow.py` answers inside the VM under the names `api-e.ecoflow.com` and `api.ecoflow.com`, with a certificate that only this VM
 trusts. So the released app runs unchanged, with its own signing, Keychain and network code, and nothing reaches
 EcoFlow. The keys, devices and serial numbers are made up. The server checks every signature and records every
 command. It shows that EcoPub sends what the documentation says, not that a real device obeys.
@@ -101,7 +101,7 @@ and Run in Terminal, so `functional` is at best `INCOMPLETE`. `scripts/test-vm.p
 exit code.
 
 1. Real devices, the real EcoFlow server and its limits.
-2. The global server: only the address of the European one leads to the made-up server.
+2. The global server: its address leads to the made-up server too, but no check chooses it.
 3. Allow in the Keychain question, and candidates signed with the certificate (`bundle.sh --rc N`), which keep the
    keys after an update.
 4. Run in Terminal in the update window: the released version is never older than the latest release here.
