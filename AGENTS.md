@@ -15,10 +15,13 @@ This repository holds EcoPub, a macOS menu bar app for EcoFlow STREAM devices. T
 1. Never commit EcoFlow access keys, secret keys or serial numbers of real devices. Test fixtures use
    made-up serial numbers.
 1. To test the app in a disposable macOS VM run `scripts/vm-test.sh run --candidate <.app or ZIP>` from
-   the root of this repository (`scripts/bundle.sh --release` builds the ZIP). It gives the app its
-   permissions in the VM without a password or a person; `open` keeps the VM in a window for a manual
-   check. It needs Tart and a checkout of macOS Hub, `ihororlovskyi/macos-aiassist`: on a new Mac start
-   with `scripts/vm-test.sh setup`. Requirements and limits are in `vm/README.md` of the hub.
+   the root of this repository (`scripts/bundle.sh --release` builds the ZIP): install, permissions
+   without a password or a person, update, restart, uninstall. `Lifecycle PASS` means only that; its
+   functions are tested by `scripts/vm-test.sh functional`, which runs `scripts/test-vm.py` of this
+   repository. While that script is missing or skips a scenario, the result is `INCOMPLETE`, which is no
+   pass. `open` keeps the VM in a window for a manual check. It needs Tart and a checkout of macOS Hub,
+   `ihororlovskyi/macos-aiassist`: on a new Mac start with `scripts/vm-test.sh setup`. Requirements and
+   limits are in `vm/README.md` of the hub.
 
 ## Git and replies
 
