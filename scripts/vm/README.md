@@ -69,7 +69,10 @@ There are two verdicts, and one never stands for the other:
 `build/vm/<time>` holds `report.md` and `report.json` with every check, screenshots, and `lifecycle.json` or `functional.json`:
 the same fields in both, `contract`, `app`, `kind`, `verdict`, `exit code`, `version`, `commit`, `functions` and `apart`.
 
-`APART` in the output names what no VM can show: the real EcoFlow server, real devices and Allow in the Keychain question. Check that on a Mac.
+`APART` in the output names what no VM can show: the real EcoFlow server and real devices. Check that on a Mac.
+
+Always Allow in the Keychain question after an update needs a person. `functional` counts it as a function that was skipped, and
+`Lifecycle PASS` says only that the app takes the keys again after Deny. `open --candidate` shows the question.
 
 ## The made-up EcoFlow account
 
@@ -98,8 +101,8 @@ the same kind of archive as a user. To test the very archive you are going to pu
 
 ## What this does not test
 
-Items 1-4 are in every report as skipped checks with the names `vm-…`. Two of them are functions of the app, the global server
-and Run in Terminal, so `functional` is at best `INCOMPLETE`. `scripts/test-vm.py` started alone leaves all of them out of its
+Items 1-4 are in every report as skipped checks with the names `vm-…`. Three of them are functions of the app, the global server,
+Allow in the Keychain question and Run in Terminal, so `functional` is at best `INCOMPLETE`. `scripts/test-vm.py` started alone leaves all of them out of its
 exit code.
 
 1. Real devices, the real EcoFlow server and its limits.

@@ -30,12 +30,13 @@ class App:
     "no secrets in files": ("candidate-files",),
     "Check for Updates": ("candidate-updates",),
     "state after a restart": ("candidate-restart",),
+    "Always Allow in the Keychain question after an update": ("vm-keychain-allow",),
     "Run in Terminal for an update": ("vm-terminal",),
     "the global server": ("vm-global-server",),
     "a smart plug of the account": (),
   }
   # What no VM can show. A person checks it on a Mac, and no result here speaks about it.
-  apart = ("the real EcoFlow server and real devices", "Allow in the Keychain question, which needs a password")
+  apart = ("the real EcoFlow server and real devices",)
   PERMISSIONS = ()
   ACCESS, SECRET = "vm-access-key", "vm-secret-key"
   # As the app stores them: account and value of its Keychain item.

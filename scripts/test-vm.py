@@ -75,6 +75,12 @@ class EcoPub:
     item = self.vm.element(BUNDLE, "AXMenuBarItem", "")
     return item.get("label", "") if item else ""
 
+  def icon(self):
+    """The pixels of the menu bar icon: a BMP holds no date."""
+    item = self.vm.wait_element(BUNDLE, "AXMenuBarItem", "")
+    area = ",".join(str(item[side]) for side in "xywh")
+    return self.vm.run(f"screencapture -x -t bmp -R {area} /tmp/icon.bmp && cat /tmp/icon.bmp", timeout=30).stdout
+
   def wait_status(self, expected, seconds=20):
     self.vm.wait_for(f"menu bar icon says {expected}", lambda: self.status() == expected, seconds)
 
@@ -392,15 +398,22 @@ def check_percentage(vm, app):
   name = "Battery percentage in the menu bar"
   before = app.status()
   expect("73%" in before, f"icon: {before}")
+  shown = app.icon()
+  time.sleep(1)
+  expect(shown and app.icon() == shown, "the icon changes by itself, its pixels prove nothing")
   app.set_checkbox(name, False)
   app.close_settings()
   stored = vm.run(f"defaults read {BUNDLE} showsPercentage").text.strip()
   expect(app.status() == before, f"icon: {app.status()}")
+  time.sleep(1)
+  changed = app.icon() != shown
   vm.screenshot("no-percentage")
   app.set_checkbox(name, True)
   app.close_settings()
   expect(stored == "0", f"stored: {stored}")
-  return "off and on again, the choice is stored and the icon still names the charge"
+  expect(changed, "the icon looks the same without the percentage")
+  vm.wait_for("the icon looks as before", lambda: app.icon() == shown)
+  return "the icon changes, still names the charge to VoiceOver, and looks as before when it is on again"
 
 
 def check_server_error(vm, app):
