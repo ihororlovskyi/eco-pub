@@ -96,7 +96,9 @@ the same kind of archive as a user. To test the very archive you are going to pu
 
 ## What this does not test
 
-Items 1-4 are in every report as skipped checks with the names `vm-…`. They do not change the exit code.
+Items 1-4 are in every report as skipped checks with the names `vm-…`. Two of them are functions of the app, the global server
+and Run in Terminal, so `functional` is at best `INCOMPLETE`. `scripts/test-vm.py` started alone leaves all of them out of its
+exit code.
 
 1. Real devices, the real EcoFlow server and its limits.
 2. The global server: only the address of the European one leads to the made-up server.
