@@ -113,10 +113,10 @@ class App:
     return "reads an item it may read; asked for the old one it is denied, says so, and takes the keys again"
 
   def for_person(self):
-    """In a window: the question of the Keychain about a new build stays open."""
+    """In a window: the question of the Keychain about a new build stays open. A build that may read the keys has none."""
     self.quit()
-    self.vm.run(f"open '{self.path}'")
-    self.vm.wait_element(AGENT, "AXButton", "Deny", 30)
+    if not self.asked():
+      return self.confirm()
     raise Skipped("macOS asks in the window whether the new build may read the keys. Type the password of the user of the VM there "
                   "(TART_USER_PASSWORD of .env/.env, never the one of this Mac) and choose Always Allow")
 
@@ -134,12 +134,14 @@ class App:
       self.vm.press(self.bundle, "AXCheckBox", name)
     self.vm.wait_for(f"{name} is {value}", lambda: self.vm.element(self.bundle, "AXCheckBox", name)["value"] == value)
 
+  def asked(self):
+    """Starts the app. A new build asks for the Keychain before it has a menu."""
+    self.vm.run(f"open '{self.path}'")
+    question = lambda: self.vm.element(AGENT, "AXButton", "Deny")
+    self.vm.wait_for("the icon or the question", lambda: question() or self.vm.element(self.bundle, "AXMenuBarItem", ""), 30)
+    return bool(question())
+
   def start_at_login(self):
-    if not self.running():
-      self.vm.run(f"open '{self.path}'")
-      # A new build asks for the Keychain before it has a menu.
-      question = lambda: self.vm.element(AGENT, "AXButton", "Deny")
-      self.vm.wait_for("the icon or the question", lambda: question() or self.vm.element(self.bundle, "AXMenuBarItem", ""), 30)
-      if question():
-        deny_keychain(self.vm)
+    if not self.running() and self.asked():
+      deny_keychain(self.vm)
     self.switch("Launch at Login", True)

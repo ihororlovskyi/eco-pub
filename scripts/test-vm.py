@@ -23,7 +23,7 @@ import time
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent / "vm"))
 from tartvm import GUEST_DIR, Failed, Refused, Report, Skipped, VM, check_host, fingerprint, machines  # noqa: E402
-from vmtest import start_at_login  # noqa: E402
+from vmtest import extract, start_at_login  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = "/Applications/EcoPub.app"
@@ -618,8 +618,7 @@ def build_candidate(candidate, source, work):
     if result.returncode:
       raise Refused("bundle.sh --release: " + result.stderr.decode()[-2000:])
     archive = next((clone / "build/release").glob("EcoPub-v*.zip"))
-  subprocess.run(["ditto", "-x", "-k", str(archive), str(work / "unpacked")], check=True)
-  info = plistlib.loads((work / "unpacked/EcoPub.app/Contents/Info.plist").read_bytes())
+  info = extract(archive, work)
   version = info["CFBundleShortVersionString"]
   if git(source, "tag", "--list", version, "v" + version):
     raise Refused(f"{version} is already released. A candidate needs a new heading in CHANGELOG.md.")

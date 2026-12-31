@@ -1,6 +1,8 @@
 """Checks that need no VM: python3 scripts/vm/test_vmtest.py"""
 import contextlib
 import json
+import importlib.machinery
+import importlib.util
 import io
 from pathlib import Path
 import plistlib
@@ -293,6 +295,26 @@ class AuthTest(unittest.TestCase):
     self.assertEqual(vm.run.call_count, 1)
 
 
+class KeychainTest(unittest.TestCase):
+  def person(self, asks, texts=()):
+    """What `open` says when macOS asks about the build, or does not."""
+    vm = mock.Mock()
+    vm.element.side_effect = lambda bundle, role, name: (name == "Deny") == asks and {"role": role}
+    vm.wait_for.side_effect = lambda title, look, *_: self.assertTrue(look())
+    app = App(vm)
+    with mock.patch.multiple(app, create=True, quit=mock.DEFAULT, open=mock.DEFAULT, texts=lambda: list(texts)):
+      return app.for_person()
+
+  def test_the_question_is_for_the_person(self):
+    with self.assertRaises(tartvm.Skipped):
+      self.person(True)
+
+  def test_a_build_that_may_read_the_keys_has_no_question(self):
+    self.assertIn("macOS asks nothing", self.person(False, ["EcoFlow"]))
+    with self.assertRaises(tartvm.Failed):
+      self.person(False, ["EcoFlow", "DEMO"])
+
+
 class RulesTest(unittest.TestCase):
   def test_no_script_changes_how_macos_asks(self):
     """A question of macOS for an administrator is for a person, also in a VM that is deleted afterwards."""
@@ -440,6 +462,11 @@ class RunTest(unittest.TestCase):
         else:
           with self.assertRaisesRegex(tartvm.Refused, "Another.app"):
             vmtest.unpack(archive, work)
+          loader = importlib.machinery.SourceFileLoader("test_vm_script", str(vmtest.ROOT / "scripts/test-vm.py"))
+          script = importlib.util.module_from_spec(importlib.util.spec_from_loader("test_vm_script", loader))
+          loader.exec_module(script)
+          with self.assertRaisesRegex(tartvm.Refused, "Another.app"):
+            script.build_candidate(str(archive), vmtest.ROOT, work)
 
   def test_only_the_ready_vm_may_leave_the_uninstall_out(self):
     vm, app = mock.Mock(), mock.Mock(cask="x")
