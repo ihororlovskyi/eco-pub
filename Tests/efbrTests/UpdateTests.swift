@@ -106,13 +106,15 @@ import Testing
   final class Calls {
     var fetched = 0
     var activated = 0
+    /// Whether the user still has the terminal open.
+    var runs = true
     var launched = 0
     var opened: [URL] = []
     var prepared: [String] = []
   }
 
   func updater(published: Bool = true, method: UpdateMethod = .standalone("/clone", installerHash: "ab"),
-               prepares: Bool = true, calls: Calls = Calls(),
+               prepares: Bool = true, calls: Calls = Calls(), launch: @escaping @MainActor () async -> Void = {},
                response: @escaping () throws -> (Data, URLResponse) = { releaseResponse("v0.0.2") }) -> Updater {
     _ = NSApplication.shared
     return Updater(info: sampleInfo, method: { method }, icon: NSImage(), hasPublishedRelease: published,
@@ -125,8 +127,14 @@ import Testing
                      calls.prepared.append($0)
                      return prepares
                    },
-                   activateTerminal: { calls.activated += 1 },
-                   launchTerminal: { calls.launched += 1 })
+                   activateTerminal: {
+                     calls.activated += 1
+                     return calls.runs
+                   },
+                   launchTerminal: {
+                     calls.launched += 1
+                     await launch()
+                   })
   }
 
   func checked(_ updater: Updater) async -> Updater.State {
@@ -215,6 +223,61 @@ import Testing
     #expect(await eventually { calls.prepared.count == 2 })
   }
 
+  @Test func terminalQuitByTheUserIsOpenedAgain() async {
+    let calls = Calls()
+    let updater = updater(prepares: false, calls: calls)
+    _ = await checked(updater)
+    updater.openTerminalButton.performClick(nil)
+    #expect(await eventually { calls.launched == 1 && !updater.isLaunchingTerminal })
+    calls.runs = false
+    updater.openTerminalButton.performClick(nil)
+    #expect(await eventually { calls.launched == 2 && !updater.isLaunchingTerminal })
+    calls.runs = true
+    updater.openTerminalButton.performClick(nil)
+    #expect(calls.activated == 2)
+    #expect(!updater.isLaunchingTerminal)
+  }
+
+  @Test func slowStartOfTheTerminalIsRequestedOnce() async {
+    let calls = Calls()
+    var start: CheckedContinuation<Void, Never>?
+    let updater = updater(prepares: false, calls: calls, launch: { await withCheckedContinuation { start = $0 } })
+    _ = await checked(updater)
+    // The terminal does not count as running until it has started.
+    calls.runs = false
+    for _ in 0..<2 { updater.openTerminalButton.performClick(nil) }
+    #expect(await eventually { start != nil })
+    updater.openTerminalButton.performClick(nil)
+    // A new check does not end the start either.
+    _ = await checked(updater)
+    updater.openTerminalButton.performClick(nil)
+    try? await Task.sleep(for: .milliseconds(50))
+    #expect(calls.launched == 1)
+    calls.runs = true
+    start?.resume()
+    #expect(await eventually { !updater.isLaunchingTerminal })
+    updater.openTerminalButton.performClick(nil)
+    #expect(calls.activated == 1)
+    #expect(!updater.isLaunchingTerminal)
+    calls.runs = false
+    start = nil
+    updater.openTerminalButton.performClick(nil)
+    #expect(await eventually { start != nil })
+    #expect(calls.launched == 2)
+    start?.resume()
+  }
+
+  @Test func commandIsPreparedAgainAfterTheTerminalWasQuit() async {
+    let calls = Calls()
+    let updater = updater(calls: calls)
+    _ = await checked(updater)
+    updater.runButton.performClick(nil)
+    #expect(await eventually { !updater.hint.isHidden })
+    calls.runs = false
+    updater.runButton.performClick(nil)
+    #expect(await eventually { calls.prepared.count == 2 })
+  }
+
   @Test func changedCommandIsPreparedAgain() async {
     var method = UpdateMethod.standalone("/one", installerHash: "ab")
     var prepared: [String] = []
@@ -225,7 +288,7 @@ import Testing
                             prepared.append($0)
                             return true
                           },
-                          activateTerminal: {})
+                          activateTerminal: { true })
     _ = await checked(updater)
     updater.runButton.performClick(nil)
     #expect(await eventually { prepared.count == 1 })
@@ -240,7 +303,7 @@ import Testing
     let updater = Updater(info: sampleInfo, method: { .standalone("/clone", installerHash: "ab") }, icon: NSImage(),
                           hasPublishedRelease: true, fetch: { _ in releaseResponse("v0.0.2") }, open: { _ in },
                           prepare: { _ in await withCheckedContinuation { answers.append($0) } },
-                          activateTerminal: {}, launchTerminal: {})
+                          activateTerminal: { true }, launchTerminal: {})
     _ = await checked(updater)
     updater.runButton.performClick(nil)
     #expect(await eventually { answers.count == 1 })
@@ -264,7 +327,9 @@ import Testing
     #expect(calls.prepared.count == 1)
     #expect(calls.activated == 0)
     // Open Terminal opens it once; further clicks only bring it forward.
-    for _ in 0..<3 { updater.openTerminalButton.performClick(nil) }
+    updater.openTerminalButton.performClick(nil)
+    #expect(await eventually { calls.launched == 1 && !updater.isLaunchingTerminal })
+    for _ in 0..<2 { updater.openTerminalButton.performClick(nil) }
     #expect(calls.launched == 1)
     #expect(calls.activated == 2)
     #expect(calls.prepared.count == 1)

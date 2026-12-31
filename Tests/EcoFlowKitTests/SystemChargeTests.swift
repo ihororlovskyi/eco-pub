@@ -68,6 +68,26 @@ private struct SystemTransport: HTTPTransport {
     #expect(try await levels(system) == [nil, nil, nil, nil])
   }
 
+  /// The numbers of a real system while it was charging from the grid.
+  @Test func powerOfTheSystemComesFromTheMainDevice() async throws {
+    var system = SystemTransport()
+    system.quotas["BK12MAIN"] = #"{"cmsBattSoc":77,"gridConnectionPower":-2138.4,"powGetSysGrid":4279.3,"powGetSysLoad":366,"powGetPvSum":0}"#
+    system.quotas["BK11MEMA"] = #"{"cmsBattSoc":0,"gridConnectionPower":-1107.2,"powGetSysGrid":0,"powGetSysLoad":0}"#
+    let read = try await system.read()
+    let expected = StreamSystem(id: "BK12MAIN", batteryPercent: 77, inputWatts: 4279.3, outputWatts: 366)
+    #expect(read["BK11MEMA"]?.system == expected && read["BK12MAIN"]?.system == expected)
+    #expect(read["BK11MEMA"]?.inputWatts == 1107.2 && read["BK11MEMA"]?.outputWatts == nil)
+  }
+
+  @Test func feedingTheGridCountsAsOutput() {
+    let system = QuotaParser.system(sn: "a", quotas: [
+      "powGetSysGrid": .number(-300), "powGetSysLoad": .number(200), "powGetPvSum": .number(500),
+    ])
+    #expect(system.inputWatts == 500 && system.outputWatts == 500)
+    let plug = QuotaParser.snapshot(device: DeviceListItem(sn: "BK11A", name: "s", online: true), quotas: ["gridConnectionPower": .number(80)])
+    #expect(plug.outputWatts == 80 && plug.inputWatts == nil)
+  }
+
   @Test func offlineMainDeviceLeavesTheChargeUnknown() async throws {
     var system = SystemTransport()
     system.devices[0].online = false
@@ -173,4 +193,5 @@ private struct LastCallCancelled: EcoFlowAPI {
     throw URLError(.cancelled)
   }
   func setOutlet(sn: String, kind: DeviceKind, outlet: OutletID, on: Bool) async throws {}
+  func setChargeLimit(sn: String, watts: Int) async throws {}
 }

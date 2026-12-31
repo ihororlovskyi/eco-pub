@@ -162,6 +162,13 @@ import Testing
     #expect(StatusMenu.reading(for: station) == "99%")
     station.outputWatts = 92
     #expect(StatusMenu.reading(for: station) == "99% · 92 W out")
+    station.inputWatts = 123
+    #expect(StatusMenu.reading(for: station) == "99% · 123 W in · 92 W out")
+    station.inputWatts = nil
+    let system = StreamSystem(id: "BK11", batteryPercent: 77, inputWatts: 4279.3, outputWatts: 366)
+    #expect(StatusMenu.reading(for: system) == "77% · 4279 W in · 366 W out")
+    device.inputWatts = 2138.4
+    #expect(StatusMenu.reading(for: device) == "2138 W in")
     station.batteryPercent = nil
     #expect(StatusMenu.reading(for: station) == "92 W out" && StatusMenu.problem(of: station) == "no data")
     device.isUnsupported = true

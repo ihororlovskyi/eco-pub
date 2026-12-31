@@ -257,6 +257,125 @@ import Testing
   }
 }
 
+@MainActor
+@Suite struct ChargeLimitTests {
+  private func station() async throws -> (MockAPI, AppModel, DeviceSnapshot) {
+    let api = MockAPI()
+    await api.addStation(50)
+    let model = account(api)
+    await model.refresh()
+    return (api, model, try #require(model.devices.first { $0.kind == .powerStation }))
+  }
+
+  @Test func sendsTheChosenLimitOnce() async throws {
+    let (api, model, device) = try await station()
+    await model.setChargeLimit(device, watts: 1200)
+    #expect(await api.commands.isEmpty)
+    await model.setChargeLimit(device, watts: 400)
+    #expect(await api.commands == ["R331MOCK0 limit 400"])
+    #expect(model.devices.first { $0.sn == device.sn }?.chargeLimit == 400 && model.pending.isEmpty)
+    // The row drawn before still shows 1200.
+    await model.setChargeLimit(device, watts: 600)
+    #expect(await api.commands.count == 1)
+  }
+
+  @Test func failedCommandKeepsTheOldLimit() async throws {
+    let (api, model, device) = try await station()
+    await api.fail(.http(503))
+    await model.setChargeLimit(device, watts: 400)
+    #expect(model.devices.first { $0.sn == device.sn }?.chargeLimit == 1200)
+    #expect(model.lastError == "Garage charging limit: HTTP 503")
+  }
+
+  /// An accepted command is no proof: the menu shows what the device reports.
+  @Test func unconfirmedLimitIsNotShown() async throws {
+    let (api, model, device) = try await station()
+    await api.ignoreLimits()
+    await model.setChargeLimit(device, watts: 400)
+    #expect(await api.commands.count == 1)
+    #expect(model.devices.first { $0.sn == device.sn }?.chargeLimit == 1200 && model.pending.isEmpty)
+    await api.failAfterLimit(.http(500))
+    await model.setChargeLimit(device, watts: 600)
+    #expect(await api.commands.count == 2)
+    #expect(model.devices.first { $0.sn == device.sn }?.chargeLimit == 1200 && model.refreshFailed)
+  }
+
+  @Test func submenuSaysThatTheLimitIsBeingSet() async throws {
+    let api = MockAPI()
+    await api.addStation(50)
+    let model = AppModel(store: MemoryStore(.found(fakeCredentials)), startPolling: false, settleDelay: .milliseconds(200),
+                         makeClient: { _ in api })
+    await model.refresh()
+    let device = try #require(model.devices.first { $0.kind == .powerStation })
+    let command = Task { await model.setChargeLimit(device, watts: 400) }
+    #expect(await eventually { model.pendingChargeLimit(device) == 400 })
+    _ = NSApplication.shared
+    let status = StatusMenu(model: model, versionTag: nil)
+    status.rebuild()
+    let parent = try #require(status.menu.items.first { $0.hasSubmenu })
+    #expect(parent.title == "AC charging limit: setting 400 W…" && !parent.isEnabled)
+    await command.value
+    status.rebuild()
+    #expect(status.menu.items.first { $0.hasSubmenu }?.title == "AC charging limit: 400 W")
+  }
+
+  @Test func submenuSendsTheChoice() async throws {
+    let (api, model, _) = try await station()
+    _ = NSApplication.shared
+    let status = StatusMenu(model: model, versionTag: nil)
+    status.rebuild()
+    let parent = try #require(status.menu.items.first { $0.hasSubmenu })
+    #expect(parent.title == "AC charging limit: 1200 W")
+    let choices = try #require(parent.submenu)
+    #expect(choices.items.map(\.title) == ["200 W", "400 W", "600 W", "800 W", "1000 W", "1200 W"])
+    #expect(choices.items.map(\.state) == [.off, .off, .off, .off, .off, .on])
+    choices.performActionForItem(at: 2)
+    var sent: [String] = []
+    for _ in 0..<200 where sent.isEmpty {
+      try await Task.sleep(for: .milliseconds(10))
+      sent = await api.commands
+    }
+    #expect(sent == ["R331MOCK0 limit 600"])
+  }
+}
+
+@MainActor
+@Suite struct OutletAlarmTests {
+  @Test func outletOffIsSeenOnlyOnVisibleConnectedBatteries() async throws {
+    try await withDefaults("alarm") { defaults in
+      let api = MockAPI(levels: [(50, true)])
+      let model = account(api, defaults: defaults)
+      #expect(!model.hasOutletOff)
+      await model.refresh()
+      let device = try #require(model.devices.first)
+      // AC2 of the mock is always off.
+      #expect(model.hasOutletOff)
+      await api.fail(.http(500))
+      await model.refresh()
+      #expect(model.hasOutletOff)
+      model.setHidden(true, sn: device.sn)
+      #expect(!model.hasOutletOff)
+      let demo = AppModel(store: MemoryStore(), startPolling: false, defaults: defaults)
+      await demo.refresh()
+      #expect(!demo.hasOutletOff)
+      let offline = account(MockAPI(levels: [(50, false)]), defaults: defaults)
+      await offline.refresh()
+      #expect(!offline.hasOutletOff)
+    }
+  }
+
+  @Test func iconIsRedOnlyWhileEnabled() {
+    let button = NSButton()
+    StatusIcon.apply(level: 71, outletOff: true, to: button)
+    #expect(button.image?.isTemplate == false && button.image?.size == NSSize(width: 22, height: 22))
+    #expect(button.toolTip == "EcoPub, lowest battery 71%, an outlet is off")
+    StatusIcon.apply(level: 71, isEnabled: false, outletOff: true, to: button)
+    #expect(button.image?.isTemplate == true && button.toolTip == "EcoPub, off")
+    StatusIcon.apply(level: 71, to: button)
+    #expect(button.image?.isTemplate == true)
+  }
+}
+
 /// Answers each call only when the test releases it, so the order is under control.
 actor GatedAPI: EcoFlowAPI {
   private var lists: [CheckedContinuation<Double, Never>] = []
@@ -289,6 +408,8 @@ actor GatedAPI: EcoFlowAPI {
   }
 
   func mainSerial(sn: String) async throws -> String { sn }
+
+  func setChargeLimit(sn: String, watts: Int) async throws {}
 
   func setOutlet(sn: String, kind: DeviceKind, outlet: OutletID, on: Bool) async throws {
     if commandFails {

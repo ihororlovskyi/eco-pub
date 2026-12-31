@@ -9,22 +9,24 @@ public actor DemoAPI: EcoFlowAPI {
     devicesList = [
       DeviceListItem(sn: "BK11DEMO00000001", name: "STREAM Ultra", online: true),
       DeviceListItem(sn: "BK12DEMO00000002", name: "STREAM Pro", online: true),
-      DeviceListItem(sn: "R331DEMO00000005", name: "DELTA 2", online: true),
+      DeviceListItem(sn: "R331DEMO00000005", name: "DELTA 2", online: true, productName: "DELTA 2"),
       DeviceListItem(sn: "HW52DEMO00000003", name: "Smart Plug", online: true),
       DeviceListItem(sn: "HW52DEMO00000004", name: "Spare Plug", online: false),
     ]
     // Only the main device of a system reports its charge; the others send 0.
-    func stream(_ charge: Double, _ ac1: Bool, _ w1: Double, _ ac2: Bool, _ w2: Double) -> [String: JSONValue] {
-      ["cmsBattSoc": .number(charge), "relay2Onoff": .bool(ac1), "relay3Onoff": .bool(ac2),
+    func stream(_ charge: Double, _ plug: Double, _ ac1: Bool, _ w1: Double, _ ac2: Bool, _ w2: Double) -> [String: JSONValue] {
+      ["cmsBattSoc": .number(charge), "gridConnectionPower": .number(plug), "relay2Onoff": .bool(ac1), "relay3Onoff": .bool(ac2),
        "powGetSchuko1": .number(w1), "powGetSchuko2": .number(w2)]
     }
     func plug(_ on: Bool, _ deciwatts: Double) -> [String: JSONValue] {
       ["2_1.switchSta": .bool(on), "2_1.watts": .number(deciwatts)]
     }
     quotas = [
-      "BK11DEMO00000001": stream(87, true, 118, false, 0),
-      "BK12DEMO00000002": stream(0, false, 0, true, 23),
-      "R331DEMO00000005": ["pd.soc": .number(64), "pd.wattsOutSum": .number(45)],
+      "BK11DEMO00000001": stream(87, -620, true, 118, false, 0).merging(
+        ["powGetSysGrid": .number(1030), "powGetSysLoad": .number(141), "powGetPvSum": .number(0)]) { $1 },
+      "BK12DEMO00000002": stream(0, -410, false, 0, true, 23),
+      "R331DEMO00000005": ["pd.soc": .number(64), "pd.wattsInSum": .number(840), "pd.wattsOutSum": .number(45),
+                           "mppt.cfgChgWatts": .number(800)],
       "HW52DEMO00000003": plug(true, 352),
       "HW52DEMO00000004": plug(false, 0),
     ]
@@ -50,5 +52,10 @@ public actor DemoAPI: EcoFlowAPI {
       let wattsKey = outlet == .ac2 ? "powGetSchuko2" : outlet == .plug ? "2_1.watts" : "powGetSchuko1"
       quotas[sn]?[wattsKey] = .number(0)
     }
+  }
+
+  public func setChargeLimit(sn: String, watts: Int) async throws {
+    _ = try CommandBuilder.setChargeLimit(sn: sn, watts: watts)
+    quotas[sn]?["mppt.cfgChgWatts"] = .number(Double(watts))
   }
 }

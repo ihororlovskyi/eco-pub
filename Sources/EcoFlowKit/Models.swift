@@ -94,6 +94,24 @@ public struct Outlet: Equatable, Identifiable, Sendable {
   }
 }
 
+/// What the main device reports for a whole STREAM system.
+public struct StreamSystem: Equatable, Identifiable, Sendable {
+  /// The serial number of the main device.
+  public var id: String
+  public var batteryPercent: Double?
+  /// From the grid and the panels together.
+  public var inputWatts: Double?
+  /// To the home, and to the grid when the system feeds it.
+  public var outputWatts: Double?
+
+  public init(id: String, batteryPercent: Double?, inputWatts: Double? = nil, outputWatts: Double? = nil) {
+    self.id = id
+    self.batteryPercent = batteryPercent
+    self.inputWatts = inputWatts
+    self.outputWatts = outputWatts
+  }
+}
+
 public struct DeviceSnapshot: Equatable, Identifiable, Sendable {
   public var id: String { sn }
   public var sn: String
@@ -103,8 +121,15 @@ public struct DeviceSnapshot: Equatable, Identifiable, Sendable {
   /// The charge of a power station, or of the whole STREAM system: the Open API gives none
   /// for a single STREAM battery.
   public var batteryPercent: Double?
-  /// The power all outputs of a power station give together.
+  /// The STREAM system this battery belongs to, when its main device was read.
+  public var system: StreamSystem?
+  /// The power that enters a power station, or a STREAM battery through its plug. It includes
+  /// what goes on to the outlets.
+  public var inputWatts: Double?
+  /// The power all outputs of a power station give together, or a STREAM battery through its plug.
   public var outputWatts: Double?
+  /// The AC charging limit in watts, only for a model whose limit can be changed.
+  public var chargeLimit: Int?
   public var outlets: [Outlet]
   /// The device is connected but its values could not be read.
   public var readFailed = false
