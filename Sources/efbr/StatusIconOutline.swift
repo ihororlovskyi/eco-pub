@@ -24,7 +24,7 @@ enum StatusIconOutline {
     let digits = Array(String(level))
     for (index, digit) in digits.enumerated() {
       let middle = lastDigit - digitWidth * CGFloat(digits.count - 1 - index)
-      number.addPath(glyph(digit), transform: CGAffineTransform(translationX: middle, y: 0))
+      number.addPath(glyph(digit, isLast: index == digits.count - 1), transform: CGAffineTransform(translationX: middle, y: 0))
     }
     number.addPath(percent)
 
@@ -45,8 +45,9 @@ enum StatusIconOutline {
 
   /// A digit around x = 0. The system font draws the ones the design has no outline for: its semibold
   /// digits have the form and the weight of the approved ones.
-  private static func glyph(_ digit: Character) -> CGPath {
-    if digit == "0" { return zero }
+  private static func glyph(_ digit: Character, isLast: Bool) -> CGPath {
+    // The two zeros of the approved 100% differ slightly.
+    if digit == "0" { return isLast ? lastZero : middleZero }
     if digit == "1" { return one }
     let font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
     func outline(_ digit: Character) -> (path: CGPath, advance: CGFloat)? {
@@ -62,7 +63,15 @@ enum StatusIconOutline {
     return drawn.path.copy(using: &place) ?? drawn.path
   }
 
-  private static let zero = path("""
+  private static let middleZero = path("""
+    M1891 2714 c-80 -18 -98 -29 -159 -103 -44 -53 -52 -70 -78 -172 -41 -161 -40 -289 3 -446 33 -118 56 -158 \
+    126 -214 50 -40 84 -49 192 -49 118 0 151 10 205 64 83 82 109 125 110 187 0 14 9 59 20 100 23 88 26 197 5 \
+    264 -8 27 -20 82 -26 123 -8 48 -20 83 -34 101 -12 14 -26 33 -31 42 -20 37 -95 88 -144 98 -89 19 -124 20 \
+    -189 5z m154 -174 c22 -17 53 -59 73 -98 l35 -67 1 -150 c1 -136 -1 -153 -20 -186 -12 -20 -27 -52 -33 -72 \
+    -14 -40 -81 -87 -125 -87 -36 0 -105 45 -116 76 -5 13 -20 38 -32 55 -22 29 -23 39 -23 212 l0 182 37 59 \
+    c68 108 133 132 203 76z
+    """, CGAffineTransform(translationX: digitWidth - lastDigit, y: 0))
+  private static let lastZero = path("""
     M2731 2714 c-80 -18 -98 -29 -159 -103 -44 -53 -52 -70 -78 -172 -40 -158 -39 -287 3 -445 32 -119 55 -158 \
     126 -215 50 -40 84 -49 192 -49 117 0 150 10 205 62 78 75 109 127 110 189 0 14 9 59 20 100 23 88 26 197 5 \
     264 -8 27 -20 82 -26 123 -8 48 -20 83 -34 101 -12 14 -26 33 -31 42 -20 37 -95 88 -144 98 -89 19 -124 20 \

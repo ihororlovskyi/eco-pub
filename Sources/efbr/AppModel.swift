@@ -22,6 +22,8 @@ final class AppModel {
   /// Commands not yet confirmed by a read of the device, by outlet. Their switches wait.
   private(set) var pending: [String: PendingCommand] = [:]
   private(set) var hasStoredKeys: Bool
+  /// Started with sample devices on purpose: nobody has looked whether keys are stored.
+  private var skippedStore: Bool
   private(set) var storedRegion: Region?
 
   private var api: EcoFlowAPI
@@ -55,6 +57,7 @@ final class AppModel {
     self.defaults = defaults
     isEnabled = defaults.object(forKey: Self.enabledKey) as? Bool ?? true
     hidden = Set(defaults.stringArray(forKey: Self.hiddenKey) ?? [])
+    skippedStore = forceDemo
     let stored = forceDemo ? .none : store.read()
     if case .found(let credentials) = stored {
       api = makeClient(credentials)
@@ -101,7 +104,7 @@ final class AppModel {
   /// What the icon in the menu bar shows.
   var indicator: StatusIcon.State {
     guard isEnabled else { return .off }
-    if isDemo, !hasStoredKeys { return .noKey }
+    if isDemo, !hasStoredKeys, !skippedStore { return .noKey }
     guard let level = menuBarLevel, let battery = lowestBattery else { return .noData(outletOff: hasOutletOff) }
     return .charge(level, isCharging: battery.isCharging, outletOff: hasOutletOff)
   }
@@ -274,6 +277,7 @@ final class AppModel {
       return false
     }
     hasStoredKeys = true
+    skippedStore = false
     storedRegion = region
     switchAccount(to: makeClient(credentials), demo: false)
     Task { await refresh() }
@@ -285,6 +289,7 @@ final class AppModel {
   func forgetKeys() -> Bool {
     guard store.remove() else { return false }
     hasStoredKeys = false
+    skippedStore = false
     storedRegion = nil
     switchAccount(to: DemoAPI(), demo: true)
     Task { await refresh() }

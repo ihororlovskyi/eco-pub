@@ -518,6 +518,23 @@ import Testing
     }
   }
 
+  /// The same button and the same image, as when the menu bar turns dark behind a new desktop picture.
+  @Test func warningFollowsTheMenuBar() throws {
+    let button = NSButton(frame: NSRect(x: 0, y: 0, width: 22, height: 22))
+    button.isBordered = false
+    StatusIcon.apply(.noData(outletOff: true), to: button)
+    func green(_ name: NSAppearance.Name) throws -> CGFloat {
+      button.appearance = NSAppearance(named: name)
+      let rep = try #require(button.bitmapImageRepForCachingDisplay(in: button.bounds))
+      button.cacheDisplay(in: button.bounds, to: rep)
+      let side = rep.pixelsWide / 22
+      return try #require(rep.colorAt(x: 11 * side, y: 4 * side)).greenComponent
+    }
+    let light = try green(.vibrantLight), dark = try green(.vibrantDark)
+    #expect(light < 0.3 && dark > 0.4, "\(light) \(dark)")
+    #expect(try green(.vibrantLight) == light)
+  }
+
   @Test func switchedOffMarkIsGray() {
     let rep = bitmap(StatusIcon.image(.off))
     var strongest = 0.0

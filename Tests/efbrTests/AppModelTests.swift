@@ -391,6 +391,12 @@ import Testing
     let unreadable = AppModel(store: MemoryStore(.unreadable), startPolling: false)
     await unreadable.refresh()
     #expect(unreadable.indicator == .noData(outletOff: false))
+    // Nor does the sample mode know: it does not look for the keys.
+    let forced = AppModel(store: MemoryStore(.found(fakeCredentials)), forceDemo: true, startPolling: false)
+    await forced.refresh()
+    #expect(forced.indicator == .noData(outletOff: false))
+    forced.forgetKeys()
+    #expect(forced.indicator == .noKey)
   }
 
   /// The power of a whole STREAM system decides, because the charge is also the one of the system.
