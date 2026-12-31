@@ -283,9 +283,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
   }
 
   private func chargeLimitItem(_ device: DeviceSnapshot, limit: Int) -> NSMenuItem {
+    let pending = model.pendingChargeLimit(device)
     let submenu = NSMenu()
     submenu.autoenablesItems = false
-    let isEnabled = device.online && !model.refreshFailed && !model.isChargeLimitPending(device)
+    let isEnabled = device.online && !model.refreshFailed && pending == nil
     // A limit set in the EcoFlow app can lie between the steps.
     for watts in Set(stride(from: 200, through: 1200, by: 200)).union([limit]).sorted() {
       let choice = item("\(watts) W", #selector(limitChosen(_:)))
@@ -294,7 +295,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
       choice.representedObject = LimitClick(device: device, watts: watts, account: model.account)
       submenu.addItem(choice)
     }
-    let parent = NSMenuItem(title: "AC charging limit: \(limit) W", action: nil, keyEquivalent: "")
+    let value = pending.flatMap { $0 == limit ? nil : "setting \($0) W…" } ?? "\(limit) W"
+    let parent = NSMenuItem(title: "AC charging limit: \(value)", action: nil, keyEquivalent: "")
     parent.submenu = submenu
     parent.isEnabled = isEnabled
     return parent

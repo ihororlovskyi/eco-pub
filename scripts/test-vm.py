@@ -43,7 +43,8 @@ LIMITS = {
 REQUESTS = f"{GUEST_DIR}/requests.log"
 # The made-up account of vm/fake-ecoflow.py.
 ACCESS, SECRET, CHARGE = "vm-access-key", "vm-secret-key", "EcoPub, lowest battery 73%"
-SERIALS = "VMTEST0000"
+SERIALS, STATION = "VMTEST0000", "R331VMTEST000003"
+CANARY = "vm-test-canary"
 
 
 class EcoPub:
@@ -286,12 +287,21 @@ def check_charge_limit(vm, app):
   vm.press(BUNDLE, "AXMenuItem", title)
   vm.wait_for("the submenu opens", lambda: any(
     item.get("title") == f"{target} W" and item["w"] > 0 for item in app.items()))
+  choices = [item["title"] for item in app.items() if re.fullmatch(r"\d+ W", item.get("title", ""))]
+  expect(choices == [f"{watts} W" for watts in range(200, 1201, 200)], f"choices: {choices}")
   vm.screenshot("charge-limit")
   vm.press(BUNDLE, "AXMenuItem", f"{target} W")
-  vm.wait_element(BUNDLE, "AXMenuItem", f"AC charging limit: {target} W")
-  sent = [item["parameters"] for item in app.requests()[before:] if item["method"] == "PUT"]
-  expect([item["params"] for item in sent] == [{"chgWatts": target, "chgPauseFlag": 255}], f"commands: {sent}")
-  return f"{title} -> {target} W, one command"
+  # The new value appears only after the device has been read again.
+  confirmed = vm.wait_element(BUNDLE, "AXMenuItem", f"AC charging limit: {target} W")
+  expect(confirmed["enabled"] == "1", "the limit still waits for the device")
+  after = app.requests()[before:]
+  sent = [index for index, item in enumerate(after) if item["method"] == "PUT"]
+  expect(len(sent) == 1, f"{len(sent)} commands")
+  command = after[sent[0]]["parameters"]
+  expect((command["sn"], command["params"]) == (STATION, {"chgWatts": target, "chgPauseFlag": 255}), f"command: {command}")
+  expect(any(item["path"].endswith("/quota/all") and item["parameters"].get("sn") == STATION for item in after[sent[0] + 1:]),
+         "the device was not read after the command")
+  return f"{title} -> {target} W, one command, confirmed by a reading"
 
 
 def check_hidden(vm, app):
@@ -353,10 +363,19 @@ def check_updates(vm, app, message):
 
 def check_files(vm):
   """Keys, serial numbers and answers stay out of files. The Keychain is encrypted and does not match."""
-  found = vm.run(f"LC_ALL=C grep -rlaE '{ACCESS}|{SECRET}|{SERIALS}' ~/Library /private/var/folders 2>/dev/null", check=False,
-                 timeout=180).text
-  expect(not found, "found in: " + found)
-  return "no key and no serial number in the files of the user"
+  errors = f"{GUEST_DIR}/grep.errors"
+  # Two files that must be found show that the search itself works.
+  canaries = vm.run(f'for d in ~/Library/Caches "$(getconf DARWIN_USER_TEMP_DIR)"; do f="${{d%/}}/{CANARY}"; echo {CANARY} > "$f"; echo "$f"; done').text.split("\n")
+  search = vm.run(f"LC_ALL=C grep -rlaE '{ACCESS}|{SECRET}|{SERIALS}|{CANARY}' ~/Library /private/var/folders 2>{errors}", check=False,
+                  timeout=180)
+  found = {re.sub("^/private", "", path) for path in search.stdout.decode().splitlines()}
+  expected = {re.sub("^/private", "", path) for path in canaries}
+  expect(expected <= found, f"the search missed {expected - found}, exit {search.returncode}")
+  expect(found == expected, f"found in: {found - expected}")
+  unread = vm.run(f"cat {errors}").text.splitlines()
+  own = [line for line in unread if re.search("efbr|EcoPub", line)]
+  expect(not own, f"not readable: {own}")
+  return f"no key and no serial number in the files of the user, {len(unread)} folders of macOS could not be read"
 
 
 def check_restart(vm, app):
@@ -617,7 +636,7 @@ def run(args, output, work):
   report.save()
   counts = report.counts()
   print(", ".join(f"{count} {name}" for name, count in counts.items()) + f"\n{output}/report.md")
-  if counts["failed"] or not facts["template unchanged"]:
+  if counts["failed"] or not facts["template unchanged"] or not facts["test clone deleted"]:
     return 1
   # The released version can lack a new function, the candidate cannot.
   skipped = [item["id"] for item in report.items if item["result"] == "skipped" and not item["id"].startswith(("stable-", "vm-"))]

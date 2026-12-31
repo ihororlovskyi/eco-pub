@@ -287,6 +287,38 @@ import Testing
     #expect(model.lastError == "Garage charging limit: HTTP 503")
   }
 
+  /// An accepted command is no proof: the menu shows what the device reports.
+  @Test func unconfirmedLimitIsNotShown() async throws {
+    let (api, model, device) = try await station()
+    await api.ignoreLimits()
+    await model.setChargeLimit(device, watts: 400)
+    #expect(await api.commands.count == 1)
+    #expect(model.devices.first { $0.sn == device.sn }?.chargeLimit == 1200 && model.pending.isEmpty)
+    await api.failAfterLimit(.http(500))
+    await model.setChargeLimit(device, watts: 600)
+    #expect(await api.commands.count == 2)
+    #expect(model.devices.first { $0.sn == device.sn }?.chargeLimit == 1200 && model.refreshFailed)
+  }
+
+  @Test func submenuSaysThatTheLimitIsBeingSet() async throws {
+    let api = MockAPI()
+    await api.addStation(50)
+    let model = AppModel(store: MemoryStore(.found(fakeCredentials)), startPolling: false, settleDelay: .milliseconds(200),
+                         makeClient: { _ in api })
+    await model.refresh()
+    let device = try #require(model.devices.first { $0.kind == .powerStation })
+    let command = Task { await model.setChargeLimit(device, watts: 400) }
+    #expect(await eventually { model.pendingChargeLimit(device) == 400 })
+    _ = NSApplication.shared
+    let status = StatusMenu(model: model, versionTag: nil)
+    status.rebuild()
+    let parent = try #require(status.menu.items.first { $0.hasSubmenu })
+    #expect(parent.title == "AC charging limit: setting 400 W…" && !parent.isEnabled)
+    await command.value
+    status.rebuild()
+    #expect(status.menu.items.first { $0.hasSubmenu }?.title == "AC charging limit: 400 W")
+  }
+
   @Test func submenuSendsTheChoice() async throws {
     let (api, model, _) = try await station()
     _ = NSApplication.shared

@@ -75,8 +75,17 @@ actor MockAPI: EcoFlowAPI {
   func setChargeLimit(sn: String, watts: Int) async throws {
     if let failure { throw failure }
     commands.append("\(sn) limit \(watts)")
-    chargeLimit = watts
+    if !ignoresLimits { chargeLimit = watts }
+    failure = failureAfterLimit
   }
+
+  private var ignoresLimits = false, failureAfterLimit: EcoFlowError?
+
+  /// Accepts the command, but the device keeps its limit.
+  func ignoreLimits() { ignoresLimits = true }
+
+  /// Accepts the command, and every later request fails.
+  func failAfterLimit(_ error: EcoFlowError) { failureAfterLimit = error }
 
   private var deviceName: String?
 

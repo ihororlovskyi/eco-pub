@@ -245,7 +245,11 @@ final class AppModel {
     pending[pendingKey(device, outlet)] != nil
   }
 
-  func isChargeLimitPending(_ device: DeviceSnapshot) -> Bool { pending[limitKey(device)] != nil }
+  /// The limit that waits for a read of the device.
+  func pendingChargeLimit(_ device: DeviceSnapshot) -> Int? {
+    guard case .chargeLimit(let watts)? = pending[limitKey(device)]?.shown else { return nil }
+    return watts
+  }
 
   /// Returns false when the keys could not be stored; nothing changes then.
   /// The new account is read in the background, so the form never waits for the network.
@@ -306,15 +310,12 @@ final class AppModel {
 
   private func limitKey(_ device: DeviceSnapshot) -> String { "\(device.sn)/chargeLimit" }
 
+  /// A charging limit stays as the device last reported it; the menu shows the pending one apart.
   private func show(_ setting: Setting, key: String) {
+    guard case .outlet(let isOn) = setting else { return }
     for d in devices.indices {
-      switch setting {
-      case .outlet(let isOn):
-        for o in devices[d].outlets.indices where pendingKey(devices[d], devices[d].outlets[o]) == key {
-          devices[d].outlets[o].isOn = isOn
-        }
-      case .chargeLimit(let watts):
-        if limitKey(devices[d]) == key { devices[d].chargeLimit = watts }
+      for o in devices[d].outlets.indices where pendingKey(devices[d], devices[d].outlets[o]) == key {
+        devices[d].outlets[o].isOn = isOn
       }
     }
   }

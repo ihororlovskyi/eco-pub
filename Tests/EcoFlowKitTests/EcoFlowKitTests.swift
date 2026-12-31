@@ -115,9 +115,10 @@ func quotas(_ name: String) throws -> [String: JSONValue] {
     #expect(delta.inputWatts == 123 && delta.chargeLimit == 1200)
     #expect(read("DELTA 2 Max", ["mppt.cfgChgWatts": .number(1200)]).chargeLimit == nil)
     #expect(read("DELTA 2", [:]).chargeLimit == nil)
-    // A RIVER 2 Pro sends no sum. With solar power its AC input alone would be too low.
+    // A RIVER 2 Pro sends no sum. One of its inputs alone would be too low.
     #expect(read("RIVER 2 Pro", ["inv.inputWatts": .number(90), "mppt.inWatts": .number(0)]).inputWatts == 90)
-    #expect(read("RIVER 2 Pro", ["inv.inputWatts": .number(90), "mppt.inWatts": .number(50)]).inputWatts == nil)
+    #expect(read("RIVER 2 Pro", ["inv.inputWatts": .number(90), "mppt.inWatts": .number(50)]).inputWatts == 140)
+    #expect(read("RIVER 2 Pro", ["inv.inputWatts": .number(90)]).inputWatts == nil)
   }
 
   @Test func missingRelayStateIsNotShownAsOff() {

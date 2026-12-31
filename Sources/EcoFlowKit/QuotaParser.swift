@@ -48,9 +48,10 @@ public enum QuotaParser {
       charge = level(quotas["pd.soc"])
       output = positivePower(quotas["pd.wattsOutSum"])
       input = positivePower(quotas["pd.wattsInSum"])
-      // A RIVER 2 Pro sends no sum: its AC input is the whole input while the solar one is 0.
-      if quotas["pd.wattsInSum"] == nil, quotas["mppt.inWatts"]?.double == 0 {
-        input = positivePower(quotas["inv.inputWatts"])
+      // A RIVER 2 Pro sends no sum, only its AC and its solar input.
+      if quotas["pd.wattsInSum"] == nil, let ac = positivePower(quotas["inv.inputWatts"]),
+         let solar = positivePower(quotas["mppt.inWatts"]) {
+        input = ac + solar
       }
       // Other models have other limits and commands.
       if device.productName == "DELTA 2" {
