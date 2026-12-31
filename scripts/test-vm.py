@@ -376,9 +376,13 @@ def check_files(vm):
   expect(expected <= found, f"the search missed {expected - found}, exit {search.returncode}")
   expect(found == expected, f"found in: {found - expected}")
   # A file can go away during the search. Anything else that was not read leaves the answer open.
-  unread = [line for line in vm.run(f"cat {errors}").text.splitlines() if not line.endswith("No such file or directory")]
+  complaints = vm.run(f"cat {errors}").text.splitlines()
+  unread = [line for line in complaints if not line.endswith("No such file or directory")]
   if unread:
     raise Skipped(f"{len(unread)} places could not be read, the first: {unread[0]}")
+  # 0: found and nothing went wrong; 2: something did, and the lines above say that files went away.
+  if search.returncode != 0 and not (search.returncode == 2 and complaints):
+    raise Skipped(f"the search ended with {search.returncode}")
   return "no key and no serial number in the library and the temporary folders, every file was read"
 
 
