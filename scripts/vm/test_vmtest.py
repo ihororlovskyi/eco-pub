@@ -315,6 +315,15 @@ class KeychainTest(unittest.TestCase):
       self.person(False, ["EcoFlow", "DEMO"])
 
 
+class SettingsTest(unittest.TestCase):
+  def test_only_later_versions_have_tabs(self):
+    for version, tabs in (("0.0.1", 0), ("0.0.2", 1), ("0.0.10", 1)):
+      vm = mock.Mock()
+      vm.run.return_value.text = version
+      App(vm).tab("API")
+      self.assertEqual(vm.press.call_count, tabs)
+
+
 class RulesTest(unittest.TestCase):
   def test_no_script_changes_how_macos_asks(self):
     """A question of macOS for an administrator is for a person, also in a VM that is deleted afterwards."""

@@ -23,6 +23,8 @@ class App:
     "outlet off and on": ("candidate-outlet",),
     "charging limit of a DELTA 2": ("candidate-limit",),
     "device left out of the menu": ("candidate-hidden",),
+    "tabs and keyboard of Settings": ("candidate-tabs",),
+    "percentage left out of the icon": ("candidate-percentage",),
     "server error": ("candidate-error",),
     "Enabled switch": ("candidate-enabled",),
     "no secrets in files": ("candidate-files",),
@@ -71,6 +73,7 @@ class App:
 
   def enter_keys(self):
     self.settings()
+    self.tab("API")
     if self.vm.element(self.bundle, "AXButton", "Forget keys"):
       self.vm.press(self.bundle, "AXButton", "Forget keys")
       time.sleep(1)
@@ -122,9 +125,17 @@ class App:
 
   def settings(self):
     self.open()
-    if not self.vm.element(self.bundle, "AXCheckBox", "Launch at Login"):
-      self.menu("Settings…")
+    # Also when it is open: another window can cover it, and a click would land there.
+    self.menu("Settings…")
+    self.vm.wait_element(self.bundle, "AXWindow", "EcoPub Settings")
+    self.tab("General")
     self.vm.wait_element(self.bundle, "AXCheckBox", "Launch at Login")
+
+  def tab(self, name):
+    """0.0.1 has everything on one page."""
+    version = self.vm.run(f"plutil -extract CFBundleShortVersionString raw '{self.path}/Contents/Info.plist'").text
+    if version != "0.0.1":
+      self.vm.press(self.bundle, "AXButton", name)
 
   def switch(self, name, on):
     """A checkbox of the Settings window."""
