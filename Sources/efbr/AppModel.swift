@@ -98,10 +98,20 @@ final class AppModel {
     SHA256.hash(data: Data(sn.utf8)).map { String(format: "%02x", $0) }.joined()
   }
 
-  /// The lowest level among the connected batteries in the menu, or nil when there is no real
+  /// What the icon in the menu bar shows.
+  var indicator: StatusIcon.State {
+    guard isEnabled else { return .off }
+    if isDemo, !hasStoredKeys { return .noKey }
+    guard let level = menuBarLevel, let battery = lowestBattery else { return .noData(outletOff: hasOutletOff) }
+    return .charge(level, isCharging: battery.isCharging, outletOff: hasOutletOff)
+  }
+
+  var menuBarLevel: Int? { lowestBattery?.batteryPercent.map { Int($0.rounded()) } }
+
+  /// The connected battery in the menu with the lowest level, or nil when there is no real
   /// reading. Power stations count only when the menu has no STREAM battery open to the API.
   /// Sample data and the readings of a failed refresh never count.
-  var menuBarLevel: Int? {
+  private var lowestBattery: DeviceSnapshot? {
     guard !isDemo, !refreshFailed else { return nil }
     let visible = visibleDevices
     let streams = visible.filter { $0.kind.isStreamBattery && !$0.isUnsupported }
@@ -111,7 +121,7 @@ final class AppModel {
     guard !online.contains(where: {
       $0.kind == .other ? $0.readFailed : $0.kind.hasBattery && !$0.isUnsupported && $0.batteryPercent == nil
     }) else { return nil }
-    return online.compactMap(\.batteryPercent).min().map { Int($0.rounded()) }
+    return online.filter { $0.batteryPercent != nil }.min { $0.batteryPercent! < $1.batteryPercent! }
   }
 
   /// The STREAM systems of the batteries in the menu.

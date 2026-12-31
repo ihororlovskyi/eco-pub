@@ -70,6 +70,11 @@ actor MockAPI: EcoFlowAPI {
     stations.append(("R331MOCK\(stations.count)", level, product))
   }
 
+  private var power: [String: (grid: Double, load: Double)] = [:]
+
+  /// What the main device says about the power of its system.
+  func setPower(_ sn: String, grid: Double, load: Double) { power[sn] = (grid, load) }
+
   private var chargeLimit = 1200
 
   func setChargeLimit(sn: String, watts: Int) async throws {
@@ -116,6 +121,10 @@ actor MockAPI: EcoFlowAPI {
     let level = levels[Int(String(sn.last!))!].0
     var quotas: [String: JSONValue] = ["relay2Onoff": .bool(relayOn), "relay3Onoff": .bool(false), "powGetSchuko1": .number(240)]
     if !silent.contains(sn) { quotas["cmsBattSoc"] = .number(level) }
+    if let power = power[sn] {
+      quotas["powGetSysGrid"] = .number(power.grid)
+      quotas["powGetSysLoad"] = .number(power.load)
+    }
     return quotas
   }
 

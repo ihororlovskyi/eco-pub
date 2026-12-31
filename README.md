@@ -88,14 +88,21 @@ removes them.
 
 ## Use
 
-Click the EF icon to see your devices.
+Click the barrel in the menu bar to see your devices. It shows:
+
+| Icon | Meaning |
+| --- | --- |
+| a number | charge of your STREAM system, or the lowest one if you have several |
+| a bolt before the number, open sides | the battery with this charge is charging |
+| red with an exclamation mark | AC1 or AC2 of a connected STREAM battery in the menu is off |
+| a dash | the charge is not known now |
+| the EF logo | no keys are saved; gray while EcoPub is switched off |
 
 1. **AC1**, **AC2** and **On** / **Off** are switches: one click turns the real outlet on or
    off at once, without a question. Green means on.
-2. The EF icon is red while AC1 or AC2 of a connected STREAM battery in the menu is off.
-3. **AC charging limit** under a DELTA 2 sets how fast it charges from the grid, 200 to 1200 W.
-4. The devices are read every 60 seconds. The round arrow beside **Updated** reads them now.
-5. The line under the name of a device says:
+2. **AC charging limit** under a DELTA 2 sets how fast it charges from the grid, 200 to 1200 W.
+3. The devices are read every 60 seconds. The round arrow beside **Updated** reads them now.
+4. The line under the name of a device says:
 
 | Text | Meaning |
 | --- | --- |
@@ -115,7 +122,7 @@ it is off, the icon is gray, no device is read and no command is sent. The outle
 ## Limits
 
 1. The API gives one charge for a whole STREAM system, not one for each battery. EcoPub shows it
-   beside the icon in the menu bar and in the **STREAM system** row, not under the names of the
+   in the menu bar and in the **STREAM system** row, not under the names of the
    batteries. The powers of the batteries do not add up to the one of the system when one battery is
    plugged into another.
 2. The charge comes from the main device of the system. While that one is offline or gives no

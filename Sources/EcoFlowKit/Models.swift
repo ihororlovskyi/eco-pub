@@ -110,6 +110,15 @@ public struct StreamSystem: Equatable, Identifiable, Sendable {
     self.inputWatts = inputWatts
     self.outputWatts = outputWatts
   }
+
+  public var isCharging: Bool { gains(input: inputWatts, output: outputWatts) }
+}
+
+/// The power that enters a battery includes what goes on to the outlets. It charges only while clearly
+/// more comes in than goes out: up to 20 W or a tenth can be the loss of the inverter.
+private func gains(input: Double?, output: Double?) -> Bool {
+  guard let input, let output else { return false }
+  return input - output > max(20, input / 10)
 }
 
 public struct DeviceSnapshot: Equatable, Identifiable, Sendable {
@@ -131,6 +140,11 @@ public struct DeviceSnapshot: Equatable, Identifiable, Sendable {
   /// The AC charging limit in watts, only for a model whose limit can be changed.
   public var chargeLimit: Int?
   public var outlets: [Outlet]
+  /// The battery behind `batteryPercent` is charging: for a STREAM battery the whole system.
+  /// False also when a power is not known.
+  public var isCharging: Bool {
+    kind.isStreamBattery ? system?.isCharging ?? false : gains(input: inputWatts, output: outputWatts)
+  }
   /// The device is connected but its values could not be read.
   public var readFailed = false
   /// EcoFlow does not give the values of this device to the Open API.

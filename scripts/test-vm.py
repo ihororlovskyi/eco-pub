@@ -75,6 +75,11 @@ class EcoPub:
   def wait_status(self, expected, seconds=20):
     self.vm.wait_for(f"menu bar icon says {expected}", lambda: self.status() == expected, seconds)
 
+  def wait_charge(self, seconds=20, outlet_off=False):
+    """The charge of the made-up system, which takes 1030 W and gives 141 W."""
+    new = self.since((0, 0, 2))
+    self.wait_status(CHARGE + (", charging" if new else "") + (", an outlet is off" if new and outlet_off else ""), seconds)
+
   # Menu
 
   def items(self):
@@ -207,14 +212,15 @@ def open_past_gatekeeper(vm, app):
 
 
 def check_sample_devices(vm, app):
-  """Without keys: sample devices, no charge beside the icon, and the switches move only the sample."""
-  app.wait_status("EcoPub, battery level unavailable")
+  """Without keys: sample devices, no charge in the menu bar, and the switches move only the sample."""
+  no_key = "EcoPub, API key not configured" if app.since((0, 0, 2)) else "EcoPub, battery level unavailable"
+  app.wait_status(no_key)
   app.open_menu()
   expect({"DEMO", "STREAM Pro", "DELTA 2"} <= set(app.texts()), f"menu: {app.texts()}")
   vm.press(BUNDLE, "AXButton", "STREAM Pro AC1 off")
   vm.wait_element(BUNDLE, "AXButton", "STREAM Pro AC1 on")
-  expect(app.status() == "EcoPub, battery level unavailable", f"icon: {app.status()}")
-  return "sample devices marked DEMO, a sample outlet switches, no charge beside the icon"
+  expect(app.status() == no_key, f"icon: {app.status()}")
+  return "sample devices marked DEMO, a sample outlet switches, no charge in the menu bar"
 
 
 def check_about(vm, app):
@@ -229,7 +235,7 @@ def check_about(vm, app):
 def check_keys(vm, app):
   before = len(app.requests())
   app.enter_keys()
-  app.wait_status(CHARGE + (", an outlet is off" if app.since((0, 0, 2)) and outlet_off(app) else ""), 30)
+  app.wait_charge(30, outlet_off(app))
   sent = app.requests()[before:]
   expect(sent and all(item["signed"] for item in sent), "a request without a valid signature")
   vm.run(f"security find-generic-password -s {BUNDLE}")
@@ -239,7 +245,7 @@ def check_keys(vm, app):
   app.open_menu()
   texts = app.texts()
   expect("DEMO" not in texts and {"VM Ultra", "VM Pro", "VM Delta", "not available in API"} <= set(texts), f"menu: {texts}")
-  return f"keys typed and saved in the Keychain, {len(sent)} signed requests, 73% beside the icon"
+  return f"keys typed and saved in the Keychain, {len(sent)} signed requests, 73% in the menu bar"
 
 
 def outlet_off(app):
@@ -271,7 +277,7 @@ def check_outlet(vm, app):
                      "needAck": True, "params": {"cfgRelay2Onoff": target == "on"}}], f"commands: {sent}")
     vm.wait_for("the button can be pressed", lambda: vm.element(BUNDLE, "AXButton", f"VM Pro AC1 {target}")["enabled"] == "1")
     if app.since((0, 0, 2)):
-      app.wait_status(CHARGE + (", an outlet is off" if target == "off" else ""))
+      app.wait_charge(outlet_off=target == "off")
       if target == "off":
         vm.screenshot("outlet-off")
   return "off and on again: one command each, confirmed by a reading"
@@ -330,7 +336,7 @@ def check_server_error(vm, app):
   finally:
     vm.run(f"rm -f {REQUESTS}.fail")
   vm.press(BUNDLE, "AXButton", "Refresh")
-  app.wait_status(CHARGE)
+  app.wait_charge()
   return "the error is shown, the old charge and the switches go, all is back with the next reading"
 
 
@@ -347,7 +353,7 @@ def check_enabled(vm, app):
   time.sleep(65)
   sent = len(app.requests()) - before
   app.menu("Enabled")
-  app.wait_status(CHARGE)
+  app.wait_charge()
   expect(titles == ["About EcoPub", "Enabled", "Settings…", "Check for Updates…", "Quit EcoPub"], f"menu while off: {titles}")
   expect(sent == 0, f"{sent} requests while off")
   return "no request in 65 s, the devices leave the menu, the charge is back after switching on"
@@ -393,7 +399,7 @@ def check_restart(vm, app):
   before = len(app.requests())
   vm.reboot()
   vm.wait_for("the app starts at login", app.running, 60)
-  app.wait_status(CHARGE, 60)
+  app.wait_charge(60)
   expect(not vm.element(KEYCHAIN, "AXButton", "Deny"), "macOS asks for the Keychain although the app is the same")
   expect(len(app.requests()) > before, "no request after the restart")
   app.settings()
@@ -504,6 +510,8 @@ def check_keychain_after_update(vm, app, facts):
   facts["Launch at Login after the update"] = "on" if app.checkbox("Launch at Login") else "off"
   vm.press(BUNDLE, "AXButton", "Forget keys")
   vm.wait_for("the keys are gone", lambda: vm.run(f"security find-generic-password -s {BUNDLE}", check=False).returncode != 0)
+  if app.since((0, 0, 2)):
+    app.wait_status("EcoPub, API key not configured")
   return "macOS asks for the password of the Keychain; after Deny the app says so, and Forget keys works"
 
 
