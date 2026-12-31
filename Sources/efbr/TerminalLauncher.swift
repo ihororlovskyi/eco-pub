@@ -50,8 +50,13 @@ enum TerminalLauncher {
     return true
   }
 
-  static func open() {
+  /// Returns when the terminal has started or could not be started.
+  static func open() async {
     guard let app = preferred else { return }
-    NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
+    await withCheckedContinuation { continuation in
+      NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration()) { _, _ in
+        continuation.resume()
+      }
+    }
   }
 }

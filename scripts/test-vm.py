@@ -292,9 +292,10 @@ def check_charge_limit(vm, app):
   expect(choices == [f"{watts} W" for watts in range(200, 1201, 200)], f"choices: {choices}")
   vm.screenshot("charge-limit")
   vm.press(BUNDLE, "AXMenuItem", f"{target} W")
-  # The new value appears only after the device has been read again.
-  confirmed = vm.wait_element(BUNDLE, "AXMenuItem", f"AC charging limit: {target} W")
-  expect(confirmed["enabled"] == "1", "the limit still waits for the device")
+  # The new value appears only after the device has been read again. When the reading of every 60 seconds comes
+  # before the one that confirms the command, the row shows the value but still waits.
+  vm.wait_for("the limit is confirmed", lambda: (
+    vm.element(BUNDLE, "AXMenuItem", f"AC charging limit: {target} W") or {}).get("enabled") == "1")
   after = app.requests()[before:]
   sent = [index for index, item in enumerate(after) if item["method"] == "PUT"]
   expect(len(sent) == 1, f"{len(sent)} commands")

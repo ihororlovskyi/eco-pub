@@ -114,7 +114,7 @@ import Testing
   }
 
   func updater(published: Bool = true, method: UpdateMethod = .standalone("/clone", installerHash: "ab"),
-               prepares: Bool = true, calls: Calls = Calls(),
+               prepares: Bool = true, calls: Calls = Calls(), launch: @escaping @MainActor () async -> Void = {},
                response: @escaping () throws -> (Data, URLResponse) = { releaseResponse("v0.0.2") }) -> Updater {
     _ = NSApplication.shared
     return Updater(info: sampleInfo, method: { method }, icon: NSImage(), hasPublishedRelease: published,
@@ -131,7 +131,10 @@ import Testing
                      calls.activated += 1
                      return calls.runs
                    },
-                   launchTerminal: { calls.launched += 1 })
+                   launchTerminal: {
+                     calls.launched += 1
+                     await launch()
+                   })
   }
 
   func checked(_ updater: Updater) async -> Updater.State {
@@ -225,12 +228,38 @@ import Testing
     let updater = updater(prepares: false, calls: calls)
     _ = await checked(updater)
     updater.openTerminalButton.performClick(nil)
+    #expect(await eventually { calls.launched == 1 && !updater.isLaunchingTerminal })
     calls.runs = false
     updater.openTerminalButton.performClick(nil)
-    #expect(calls.launched == 2)
+    #expect(await eventually { calls.launched == 2 && !updater.isLaunchingTerminal })
     calls.runs = true
     updater.openTerminalButton.performClick(nil)
+    #expect(calls.activated == 2)
+    #expect(!updater.isLaunchingTerminal)
+  }
+
+  @Test func slowStartOfTheTerminalIsRequestedOnce() async {
+    let calls = Calls()
+    var start: CheckedContinuation<Void, Never>?
+    let updater = updater(prepares: false, calls: calls, launch: { await withCheckedContinuation { start = $0 } })
+    _ = await checked(updater)
+    // The terminal does not count as running until it has started.
+    calls.runs = false
+    for _ in 0..<2 { updater.openTerminalButton.performClick(nil) }
+    #expect(await eventually { start != nil })
+    updater.openTerminalButton.performClick(nil)
+    // A new check does not end the start either.
+    _ = await checked(updater)
+    updater.openTerminalButton.performClick(nil)
+    try? await Task.sleep(for: .milliseconds(50))
+    #expect(calls.launched == 1)
+    start?.resume()
+    #expect(await eventually { !updater.isLaunchingTerminal })
+    start = nil
+    updater.openTerminalButton.performClick(nil)
+    #expect(await eventually { start != nil })
     #expect(calls.launched == 2)
+    start?.resume()
   }
 
   @Test func commandIsPreparedAgainAfterTheTerminalWasQuit() async {
@@ -293,7 +322,9 @@ import Testing
     #expect(calls.prepared.count == 1)
     #expect(calls.activated == 0)
     // Open Terminal opens it once; further clicks only bring it forward.
-    for _ in 0..<3 { updater.openTerminalButton.performClick(nil) }
+    updater.openTerminalButton.performClick(nil)
+    #expect(await eventually { calls.launched == 1 && !updater.isLaunchingTerminal })
+    for _ in 0..<2 { updater.openTerminalButton.performClick(nil) }
     #expect(calls.launched == 1)
     #expect(calls.activated == 2)
     #expect(calls.prepared.count == 1)

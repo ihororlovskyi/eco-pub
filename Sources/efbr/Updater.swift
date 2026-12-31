@@ -30,8 +30,11 @@ final class Updater: NSObject {
   private let prepare: @MainActor (String) async -> Bool
   /// Returns false when the terminal does not run.
   private let activateTerminal: @MainActor () -> Bool
-  private let launchTerminal: @MainActor () -> Void
+  /// Returns when the terminal has started or could not be started.
+  private let launchTerminal: @MainActor () async -> Void
   private var terminalOpened = false
+  /// A start can take seconds. Further clicks wait for it instead of asking macOS again.
+  private(set) var isLaunchingTerminal = false
   /// The command already handed to the terminal, so repeated clicks open nothing new.
   private var handedOver: (command: String, attempt: Int, prepared: Bool)?
   /// Tells a late answer of an abandoned attempt from the current one with the same command.
@@ -48,7 +51,7 @@ final class Updater: NSObject {
        open: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
        prepare: @escaping @MainActor (String) async -> Bool = { await TerminalLauncher.prepare($0) },
        activateTerminal: @escaping @MainActor () -> Bool = { TerminalLauncher.activate() },
-       launchTerminal: @escaping @MainActor () -> Void = { TerminalLauncher.open() }) {
+       launchTerminal: @escaping @MainActor () async -> Void = { await TerminalLauncher.open() }) {
     self.info = info
     self.method = method
     self.icon = icon
@@ -161,9 +164,14 @@ final class Updater: NSObject {
   /// Opens the terminal once, and again after the user has quit it: a running one may open a window
   /// on every further request.
   @objc private func openTerminal() {
-    if terminalOpened, activateTerminal() { return }
+    // Until it has started, the terminal does not count as running.
+    if isLaunchingTerminal || (terminalOpened && activateTerminal()) { return }
     terminalOpened = true
-    launchTerminal()
+    isLaunchingTerminal = true
+    Task {
+      await launchTerminal()
+      isLaunchingTerminal = false
+    }
   }
 
   private(set) lazy var releaseButton = Views.button("View Release on GitHub", self, #selector(viewRelease))
