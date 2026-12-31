@@ -353,6 +353,24 @@ import Testing
     #expect(form.accessKey.stringValue == "fake")
   }
 
+  /// The field still holds the keyboard when the tab changes.
+  @Test func unfinishedTypingSurvivesAnotherTab() throws {
+    let form = settings(account(MockAPI()))
+    form.select(.api)
+    for (field, text) in [(form.accessKey, "typed-access"), (form.secretKey, "typed-secret")] {
+      #expect(form.window.makeFirstResponder(field))
+      let editor = try #require(field.currentEditor() as? NSTextView)
+      editor.insertText(text, replacementRange: editor.selectedRange())
+      form.select(.devices)
+      form.select(.api)
+      #expect(field.stringValue == text)
+    }
+    #expect(form.saveButton.isEnabled)
+    // Opening the window again starts with empty fields.
+    form.reload()
+    #expect(form.accessKey.stringValue.isEmpty && form.secretKey.stringValue.isEmpty && !form.saveButton.isEnabled)
+  }
+
   @Test func percentageCanBeLeftOutOfTheMenuBar() async throws {
     try await withDefaults("percentage") { defaults in
       let model = account(MockAPI(), defaults: defaults)

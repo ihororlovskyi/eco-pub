@@ -123,6 +123,8 @@ func type(_ text: String) {
     for down in [true, false] {
       let event = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState), virtualKey: 0, keyDown: down)
       event?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+      // Otherwise the event carries the Command of a shortcut sent before it, and no text arrives.
+      event?.flags = []
       event?.post(tap: .cghidEventTap)
       pause(0.01)
     }

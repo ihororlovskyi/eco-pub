@@ -31,7 +31,7 @@ CASK = "ihororlovskyi/tap/eco-pub"
 SERVER = "api-e.ecoflow.com"
 GATEKEEPER = "com.apple.coreservices.uiagent"
 KEYCHAIN = "com.apple.SecurityAgent"
-ESCAPE = 53
+ESCAPE, W = 53, 13
 MACOS = "14"
 # Reported as skipped in every run, so that nobody takes them for tested.
 LIMITS = {
@@ -118,8 +118,8 @@ class EcoPub:
 
   def settings(self):
     self.close_menu()
-    if not self.vm.element(BUNDLE, "AXWindow", "EcoPub Settings"):
-      self.menu("Settings…")
+    # Also when it is open: another window can cover it, and a click would land there.
+    self.menu("Settings…")
     self.vm.wait_element(BUNDLE, "AXWindow", "EcoPub Settings")
 
   def tab(self, name):
@@ -331,6 +331,48 @@ def check_hidden(vm, app):
   return "VM Delta left the menu, the settings hold no serial number"
 
 
+def check_tabs(vm, app):
+  if not app.since((0, 0, 2)):
+    raise Skipped("the tabs came with 0.0.2")
+  window = lambda: vm.element(BUNDLE, "AXWindow", "EcoPub Settings")
+  for tab in ("General", "API", "Devices"):
+    app.settings()
+    app.tab(tab)
+    time.sleep(1)
+    vm.screenshot("settings-" + tab.lower())
+    vm.ui("key", W, "command")
+    vm.wait_for(f"Command-W closes {tab}", lambda: not window())
+  # Save needs both keys, so it tells whether the first one survived the other tabs. A secure field does not show its text.
+  save = lambda: vm.element(BUNDLE, "AXButton", "Save").get("enabled") == "1"
+  def typed(field):
+    vm.ui("click", BUNDLE, "AXTextField", field)
+    time.sleep(0.4)
+    vm.ui("type", "unfinished")
+    time.sleep(0.4)
+  app.settings()
+  app.tab("API")
+  typed("Access key")
+  for tab in ("Devices", "General"):
+    app.tab(tab)
+    vm.ui("key", ESCAPE)
+    time.sleep(1)
+    expect(window(), f"Escape closes {tab}")
+  app.tab("API")
+  expect(not save(), "Save can be pressed with one key")
+  typed("Secret key")
+  vm.wait_for("the first key survives the other tabs", save)
+  vm.ui("key", ESCAPE)
+  vm.wait_for("Escape closes API", lambda: not window())
+  app.settings()
+  app.tab("API")
+  dropped = not save()
+  typed("Secret key")
+  dropped = dropped and not save()
+  app.close_settings()
+  expect(dropped, "unfinished typing came back with the window")
+  return "Command-W closes every tab, Escape only API; unfinished typing survives the other tabs and goes with the window"
+
+
 def check_percentage(vm, app):
   if not app.since((0, 0, 2)):
     raise Skipped("the setting came with 0.0.2")
@@ -338,10 +380,6 @@ def check_percentage(vm, app):
   before = app.status()
   expect("73%" in before, f"icon: {before}")
   app.set_checkbox(name, False)
-  for tab in ("API", "Devices", "General"):
-    app.tab(tab)
-    time.sleep(1)
-    vm.screenshot("settings-" + tab.lower())
   app.close_settings()
   stored = vm.run(f"defaults read {BUNDLE} showsPercentage").text.strip()
   expect(app.status() == before, f"icon: {app.status()}")
@@ -449,6 +487,7 @@ def common_checks(report, vm, app, key, update_message, opened):
   check("outlet", "outlet off and on", lambda: check_outlet(vm, app), account)
   check("limit", "charging limit of a DELTA 2", lambda: check_charge_limit(vm, app), account)
   check("hidden", "device left out of the menu", lambda: check_hidden(vm, app), account)
+  check("tabs", "tabs and keyboard of Settings", lambda: check_tabs(vm, app), account)
   check("percentage", "percentage left out of the icon", lambda: check_percentage(vm, app), account)
   check("error", "server error", lambda: check_server_error(vm, app), account)
   check("enabled", "Enabled switch", lambda: check_enabled(vm, app), account)
