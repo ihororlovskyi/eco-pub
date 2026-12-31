@@ -5,7 +5,7 @@ This repository holds EcoPub, a macOS menu bar app for EcoFlow STREAM devices. T
 
 ## Work and checks
 
-1. Run `swift test` before a commit: there is no CI.
+1. Before a commit run what CI runs: `python3 scripts/vm/test_vmtest.py` and `swift test`.
 1. Test every release candidate with `scripts/test-vm.py` before you hand it to the user or ask for a release:
    it installs, updates and uses the app in a disposable macOS VM. Only exit code 0 is a pass. Report the version,
    the commit, the SHA-256 and the failed and skipped checks, and look at the screenshots. Read
@@ -18,14 +18,19 @@ This repository holds EcoPub, a macOS menu bar app for EcoFlow STREAM devices. T
 1. The version of a build comes from the newest heading of `CHANGELOG.md`.
 1. Never commit EcoFlow access keys, secret keys or serial numbers of real devices. Test fixtures use
    made-up serial numbers.
-1. To test the app in a disposable macOS VM run `scripts/vm-test.sh run --candidate <.app or ZIP>` from
-   the root of this repository (`scripts/bundle.sh --release` builds the ZIP): install, permissions
-   without a password or a person, update, restart, uninstall. `Lifecycle PASS` means only that; its
-   functions are tested by `scripts/vm-test.sh functional`, which runs `scripts/test-vm.py` of this
-   repository. While that script is missing or skips a scenario, the result is `INCOMPLETE`, which is no
-   pass. `open` keeps the VM in a window for a manual check. It needs Tart and a checkout of macOS Hub,
-   `ihororlovskyi/macos-aiassist`: on a new Mac start with `scripts/vm-test.sh setup`. Requirements and
-   limits are in `vm/README.md` of the hub.
+1. Test the app in a disposable macOS VM, on your own and from this repository alone:
+   1. `scripts/vm-test.sh doctor` says what is missing. It checks that `.env/.env` exists, that Git ignores it and
+      that `TART_USERNAME` and `TART_USER_PASSWORD` are set, without showing a value. `scripts/vm/README.md` says
+      how to make the file on a new Mac. When both are set, never ask the user for them again.
+   1. `scripts/vm-test.sh run --candidate <.app or ZIP>` tests the life cycle (install, keys, update, restart, uninstall),
+      `scripts/vm-test.sh functional` what the app does with a made-up account.
+   1. `Lifecycle PASS` and `Functional PASS` are two results, and `INCOMPLETE` is no pass: name what was not
+      tested. `open` keeps the VM in a window for a person.
+   1. When macOS wants a person, do not get around it: report that one blocker. Never use an account or a password
+      of the Mac itself, never print a value of `.env/.env` and never commit the file.
+   1. macOS allows two running VMs: never stop or change one you did not start.
+1. The runner has tests of its own, which need no VM and run in CI: `python3 scripts/vm/test_vmtest.py`. A new
+   function of the app needs its check in `scripts/test-vm.py` and its line in `scripts/vm/app.py`.
 
 ## Git and replies
 

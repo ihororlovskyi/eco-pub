@@ -53,8 +53,9 @@ func describe(_ element: AXUIElement, depth: Int) -> [String: Any] {
     "x": Int(box.minX), "y": Int(box.minY), "w": Int(box.width), "h": Int(box.height)]
   for (key, name) in [("title", kAXTitleAttribute), ("value", kAXValueAttribute),
                       ("label", kAXDescriptionAttribute), ("subrole", kAXSubroleAttribute),
+                      ("shown", kAXValueDescriptionAttribute),
                       ("id", kAXIdentifierAttribute), ("enabled", kAXEnabledAttribute)] {
-    let value = String(text(element, name).prefix(300))
+    let value = String(text(element, name).prefix(5000))
     if !value.isEmpty { line[key] = value }
   }
   return line
@@ -83,6 +84,15 @@ func find(_ app: String, _ role: String, _ name: String) throws -> AXUIElement {
   }
   guard let found else { throw Failure(text: "no \(role) \"\(name)\" in \(app)") }
   return found
+}
+
+/// Web pages describe a selection with markers, other text with a string.
+func selection(_ element: AXUIElement) -> String {
+  let string = text(element, kAXSelectedTextAttribute)
+  guard string.isEmpty, let range = attribute(element, "AXSelectedTextMarkerRange") else { return string }
+  var value: CFTypeRef?
+  AXUIElementCopyParameterizedAttributeValue(element, "AXStringForTextMarkerRange" as CFString, range, &value)
+  return value as? String ?? ""
 }
 
 func pause(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
@@ -114,6 +124,13 @@ func key(_ code: CGKeyCode, _ modifiers: String) {
     event?.post(tap: .cghidEventTap)
     pause(0.05)
   }
+  guard !flags.isEmpty else { return }
+  // Without this the guest takes the modifiers for held, and text typed next is lost.
+  let release = CGEvent(source: CGEventSource(stateID: .hidSystemState))
+  release?.type = .flagsChanged
+  release?.flags = []
+  release?.post(tap: .cghidEventTap)
+  pause(0.05)
 }
 
 /// Types into whatever has the keyboard, one character per key press, whatever the keyboard layout is.
@@ -122,6 +139,7 @@ func type(_ text: String) {
     let units = Array(String(character).utf16)
     for down in [true, false] {
       let event = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState), virtualKey: 0, keyDown: down)
+      event?.flags = []
       event?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
       event?.post(tap: .cghidEventTap)
       pause(0.01)
@@ -171,7 +189,7 @@ func run(_ arguments: [String]) throws {
     type(argument(1))
   case "selection":
     // The selected text of an element: shows whether the app under test cleared it.
-    print(text(try find(argument(1), argument(2), argument(3)), kAXSelectedTextAttribute))
+    print(selection(try find(argument(1), argument(2), argument(3))))
   case "clipboard":
     print(NSPasteboard.general.string(forType: .string) ?? "")
   default:

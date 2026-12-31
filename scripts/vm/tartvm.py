@@ -1,4 +1,4 @@
-"""Disposable macOS guests in Tart for tests of a menu bar app. Nothing here knows the app.
+"""Disposable macOS guests in Tart for tests of a menu bar app. Nothing here knows an app or a password.
 
 The template is only ever cloned. A test runs in a clone with a name of its own, and only that clone is
 deleted. Nothing of the host is shared with the guest: no folders, no clipboard, no sound.
@@ -9,14 +9,17 @@ from pathlib import Path
 import shutil
 import signal
 import subprocess
+import tempfile
 import time
 
+from account import Refused, username
+
 HERE = Path(__file__).resolve().parent
+GUEST_DIR = "/Users/Shared/vm-test"
 GIB = 1024 ** 3
 MIN_FREE_DISK = 10 * GIB
 STOP_FREE_DISK = 5 * GIB
 SPARE_MEMORY = 4 * GIB
-GUEST_DIR = "/Users/admin/vm-test"
 
 
 class Failed(Exception):
@@ -27,8 +30,12 @@ class Skipped(Exception):
   """The check could not run here. It is never counted as passed."""
 
 
-class Refused(Exception):
-  """The host is not ready. Nothing was started."""
+class NotApplicable(Skipped):
+  """This version of the app does not have what the check looks at. Nothing is left untested."""
+
+
+class Busy(Refused):
+  """Everything is ready, but two VMs run."""
 
 
 def tart_path():
@@ -37,7 +44,7 @@ def tart_path():
                "/Applications/tart.app/Contents/MacOS/tart"):
     if path and os.access(path, os.X_OK):
       return path
-  raise Refused("Tart not found. Set TART to its executable.")
+  raise Refused("Tart not found. Install it from https://tart.run or set TART to its executable.")
 
 
 def tart(*arguments, **options):
@@ -46,8 +53,8 @@ def tart(*arguments, **options):
   return subprocess.run([tart_path(), *arguments], env=environment, capture_output=True, **options)
 
 
-def machines():
-  result = tart("list", "--source", "local", "--format", "json", timeout=60)
+def machines(source="local"):
+  result = tart("list", "--source", source, "--format", "json", timeout=60)
   if result.returncode:
     raise Refused("tart list: " + result.stderr.decode())
   return {item["Name"]: item for item in json.loads(result.stdout)}
@@ -64,18 +71,45 @@ def fingerprint(name):
 
 
 def free_disk():
-  return shutil.disk_usage(Path.home()).free
+  """The least free of the volumes a run writes to: the VMs, the temporary files and the reports."""
+  places = [disk_image("").parent, Path(tempfile.gettempdir()), HERE]
+  # A Mac without a VM has no folder for them yet.
+  return min(shutil.disk_usage(next(folder for folder in (place, *place.parents) if folder.exists())).free for place in places)
+
+
+def running():
+  return [name for name, item in machines().items() if item["State"] == "running"]
+
+
+def wait_for_slot(minutes):
+  """macOS runs two VMs at most. Waits until the owner of one ends it, and never stops one itself."""
+  deadline, shown = time.monotonic() + minutes * 60, None
+  while len(names := running()) >= 2:
+    if time.monotonic() > deadline:
+      raise Refused(f"no free place for a VM after {minutes:g} min: {' and '.join(names)} run. Ask their owner: a test never stops them.")
+    if names != shown:
+      print(f"Waiting up to {minutes:g} min for a place: {' and '.join(names)} run", flush=True)
+      shown = names
+    time.sleep(10)
 
 
 def check_host(template):
-  """Stops before anything starts when the Mac has no room or the template is in use."""
+  """Stops before anything starts when the test account is not set up or the Mac is not ready."""
+  username()
+  return check_mac(template)
+
+
+def check_mac(template):
+  """The Mac needs room for one more VM, and nobody may use the template."""
   known = machines()
   if template not in known:
-    raise Refused(f"No VM {template}. Clone the image under this name first.")
+    raise Refused(f"No VM {template}. Make it once: scripts/vm-test.sh setup --download")
   if known[template]["State"] != "stopped":
     raise Refused(f"{template} is {known[template]['State']}. Stop it yourself: a test never does.")
-  if sum(item["State"] == "running" for item in known.values()) >= 2:
-    raise Refused("Two VMs already run, and macOS allows no more.")
+  names = [name for name, item in known.items() if item["State"] == "running"]
+  if len(names) >= 2:
+    raise Busy(f"{' and '.join(names)} already run, and macOS allows two VMs. Ask their owner, or wait with --wait MINUTES: "
+                  "a test never stops them.")
   if free_disk() < MIN_FREE_DISK:
     raise Refused(f"{free_disk() / GIB:.1f} GiB free on disk, {MIN_FREE_DISK / GIB:.0f} needed.")
   config = json.loads(tart("get", template, "--format", "json", timeout=60).stdout)
@@ -104,34 +138,49 @@ class VM:
       raise Refused("tart clone: " + result.stderr.decode())
     self.created = True
     options = ["--no-clipboard", "--no-audio"] + ([] if self.window else ["--no-graphics"])
+    self.launch(options)
+    try:
+      self.wait_for_desktop()
+    except Failed as reason:
+      # For example another session took the last place a moment earlier.
+      raise Refused(str(reason))
+    if self.run("id -un").text != username():
+      raise Refused(f"the guest is logged in as another user than TART_USERNAME of .env/.env, or {self.template} is made from another image")
+
+  def launch(self, options):
     log = open(self.output / "tart.log", "ab")
     # A session of its own: Control-C reaches this script, which then stops the VM in order.
     self.process = subprocess.Popen([tart_path(), "run", *options, self.name], stdin=subprocess.DEVNULL,
                                     stdout=log, stderr=log, start_new_session=True)
-    self.wait_for_desktop()
+
+  def stopped(self):
+    return self.process.poll() is not None
 
   def wait_for_desktop(self, seconds=240):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
-      if self.process.poll() is not None:
-        raise Failed("The VM stopped, see tart.log")
+      if self.stopped():
+        raise Failed("the VM stopped: " + (self.output / "tart.log").read_text(errors="replace").strip()[-300:])
       try:
         if self.run("pgrep -x Dock && pgrep -x Finder", timeout=10, check=False).returncode == 0:
           time.sleep(5)
-          self.install_driver()
+          self.install_tools()
           return
       except subprocess.TimeoutExpired:
         pass
       time.sleep(3)
     raise Failed(f"No desktop after {seconds} s")
 
-  def install_driver(self):
-    driver = self.output / ".ui"
-    if not driver.exists():
-      subprocess.run(["swiftc", "-O", "-target", "arm64-apple-macos14.0", "-o", str(driver), str(HERE / "ui.swift")],
-                     check=True, capture_output=True)
-    self.put(driver, "ui")
-    self.run(f"chmod 755 {GUEST_DIR}/ui")
+  def install_tools(self):
+    """Every Swift file beside this one is a program for the guest."""
+    folder = self.output / ".tools"
+    folder.mkdir(exist_ok=True)
+    for source in sorted(HERE.glob("*.swift")):
+      tool = folder / source.stem
+      if not tool.exists():
+        subprocess.run(["swiftc", "-O", "-target", "arm64-apple-macos14.0", "-o", str(tool), str(source)],
+                       check=True, capture_output=True)
+      self.run(f"chmod 755 {self.put(tool, tool.name)}")
 
   def reboot(self):
     before = self.run("sysctl -n kern.boottime").stdout
@@ -215,7 +264,13 @@ class VM:
     return result.stdout.decode()
 
   def elements(self, app):
-    lines = self.ui("dump", app, check=False).splitlines()
+    try:
+      lines = self.ui("dump", app).splitlines()
+    except Failed as reason:
+      if "not running: " in str(reason):
+        return []
+      # A stuck channel to the guest must not look like a missing control.
+      raise
     return [json.loads(line) for line in lines if line.startswith("{")]
 
   def element(self, app, role, name):
@@ -228,19 +283,29 @@ class VM:
   def wait_for(self, what, probe, seconds=20):
     deadline = time.monotonic() + seconds
     while True:
-      value = probe()
+      value, trouble = None, ""
+      try:
+        value = probe()
+      except Failed as reason:
+        trouble = f" (last error: {reason})"
       if value:
         return value
       if time.monotonic() > deadline:
-        raise Failed(f"Not seen within {seconds} s: {what}")
+        raise Failed(f"Not seen within {seconds} s: {what}{trouble}")
       time.sleep(0.4)
 
   def wait_element(self, app, role, name, seconds=20):
     return self.wait_for(f"{role} \"{name}\" of {app}", lambda: self.element(app, role, name), seconds)
 
   def press(self, app, role, name, seconds=20):
-    self.wait_element(app, role, name, seconds)
-    self.ui("press", app, role, name)
+    deadline = time.monotonic() + seconds
+    while True:
+      try:
+        return self.ui("press", app, role, name)
+      except Failed:
+        if time.monotonic() > deadline:
+          raise
+      time.sleep(0.3)
 
 
 class Report:
@@ -266,7 +331,7 @@ class Report:
       if self.vm:
         self.vm.screenshot(name)
     except Skipped as reason:
-      item.update(result="skipped", detail=str(reason))
+      item.update(result="skipped", detail=str(reason), untested=not isinstance(reason, NotApplicable))
     except (Failed, subprocess.TimeoutExpired, OSError, ValueError, KeyError) as error:
       item.update(result="failed", detail=f"{type(error).__name__}: {error}")
       if self.vm:
@@ -281,6 +346,9 @@ class Report:
     self.save()
     print(f"{item['result'].upper():8}{name}: {title}" + (f" - {item['detail'].splitlines()[0]}" if item["detail"] else ""), flush=True)
     return item["result"] == "passed"
+
+  def untested(self):
+    return [item["id"] for item in self.items if item.get("untested")]
 
   def counts(self):
     return {result: sum(item["result"] == result for item in self.items) for result in ("passed", "failed", "skipped")}

@@ -138,7 +138,12 @@ swift run efbr                 # your account once keys are stored
 swift run efbr --snapshot docs/screenshot.png
 scripts/bundle.sh              # build/EcoPub.app
 scripts/bundle.sh --release    # build/release/EcoPub-v<version>.zip
+scripts/vm-test.sh run         # installs, updates and removes the app in a disposable macOS VM
+scripts/vm-test.sh functional  # uses the app there, with a made-up account
 ```
+
+The last two need [Tart](https://tart.run) and leave your Mac and your account alone:
+[scripts/vm/README.md](scripts/vm/README.md) has the setup and the meaning of the results.
 
 ## How it works
 
