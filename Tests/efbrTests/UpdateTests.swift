@@ -253,8 +253,13 @@ import Testing
     updater.openTerminalButton.performClick(nil)
     try? await Task.sleep(for: .milliseconds(50))
     #expect(calls.launched == 1)
+    calls.runs = true
     start?.resume()
     #expect(await eventually { !updater.isLaunchingTerminal })
+    updater.openTerminalButton.performClick(nil)
+    #expect(calls.activated == 1)
+    #expect(!updater.isLaunchingTerminal)
+    calls.runs = false
     start = nil
     updater.openTerminalButton.performClick(nil)
     #expect(await eventually { start != nil })

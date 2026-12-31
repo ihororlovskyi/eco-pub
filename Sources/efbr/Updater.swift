@@ -91,7 +91,8 @@ final class Updater: NSObject {
     guard state != .noRelease, state != .checking else { return }
     state = .checking
     handedOver = nil
-    terminalOpened = false
+    // A terminal that is still starting stays the one to bring forward.
+    if !isLaunchingTerminal { terminalOpened = false }
     copyRow.isHidden = true
     render()
     Task {
