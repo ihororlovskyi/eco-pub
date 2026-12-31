@@ -6,8 +6,8 @@ This repository holds EcoPub, a macOS menu bar app for EcoFlow STREAM devices. T
 ## Work and checks
 
 1. Before a commit run what CI runs: `python3 scripts/vm/test_vmtest.py` and `swift test`.
-1. Test every release candidate with `scripts/vm-test.sh run` and `scripts/vm-test.sh functional` before you hand
-   it to the user or ask for a release. Report the two results, the version, the commit, the SHA-256 and the failed
+1. Test every release candidate with `scripts/vm-test.sh run --candidate <ZIP>` and
+   `scripts/vm-test.sh functional --candidate <the same ZIP>` before you hand it to the user or ask for a release. Report the two results, the version, the commit, the SHA-256 and the failed
    and skipped checks, and look at the screenshots. The exit code of `scripts/test-vm.py` alone is no result: it
    leaves out the functions no VM test covers. Read `scripts/vm/README.md` first: it says what the VM cannot show.
 1. To see the app, run `swift run efbr --demo`: it shows sample devices and needs no keys. Without
