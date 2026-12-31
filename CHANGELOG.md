@@ -10,6 +10,10 @@
 3. The power that enters a DELTA 2 or RIVER 2 Pro, beside the power it gives.
 4. The icon in the menu bar is red while AC1 or AC2 of a connected STREAM battery in the menu is off.
 
+### Fixed
+
+1. `Open Terminal` and `Run in Terminal` in the update window work again after you have quit the terminal.
+
 ## [0.0.1] - 2026-12-29
 
 First public version.

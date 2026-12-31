@@ -28,7 +28,8 @@ final class Updater: NSObject {
   private let fetch: @MainActor (URL) async throws -> (Data, URLResponse)
   private let open: (URL) -> Void
   private let prepare: @MainActor (String) async -> Bool
-  private let activateTerminal: @MainActor () -> Void
+  /// Returns false when the terminal does not run.
+  private let activateTerminal: @MainActor () -> Bool
   private let launchTerminal: @MainActor () -> Void
   private var terminalOpened = false
   /// The command already handed to the terminal, so repeated clicks open nothing new.
@@ -46,7 +47,7 @@ final class Updater: NSObject {
        fetch: @escaping @MainActor (URL) async throws -> (Data, URLResponse) = Updater.download,
        open: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
        prepare: @escaping @MainActor (String) async -> Bool = { await TerminalLauncher.prepare($0) },
-       activateTerminal: @escaping @MainActor () -> Void = { TerminalLauncher.activate() },
+       activateTerminal: @escaping @MainActor () -> Bool = { TerminalLauncher.activate() },
        launchTerminal: @escaping @MainActor () -> Void = { TerminalLauncher.open() }) {
     self.info = info
     self.method = method
@@ -130,8 +131,8 @@ final class Updater: NSObject {
     guard availableTag != nil else { return }
     guard let command = method().command else { return render() }
     if let handedOver, handedOver.command == command {
-      if handedOver.prepared { activateTerminal() }
-      return
+      // Still being prepared, or offered to copy. A terminal that was quit has lost the command.
+      if !handedOver.prepared || activateTerminal() { return }
     }
     // Recorded before the wait, so a double click cannot start a second one.
     attempts += 1
@@ -157,14 +158,12 @@ final class Updater: NSObject {
     NSPasteboard.general.setString(command, forType: .string)
   }
 
-  /// Opens the terminal once; a running one may open a window on every further request.
+  /// Opens the terminal once, and again after the user has quit it: a running one may open a window
+  /// on every further request.
   @objc private func openTerminal() {
-    if terminalOpened {
-      activateTerminal()
-    } else {
-      terminalOpened = true
-      launchTerminal()
-    }
+    if terminalOpened, activateTerminal() { return }
+    terminalOpened = true
+    launchTerminal()
   }
 
   private(set) lazy var releaseButton = Views.button("View Release on GitHub", self, #selector(viewRelease))

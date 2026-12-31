@@ -42,9 +42,12 @@ enum TerminalLauncher {
   }
 
   /// Brings a running terminal forward without asking it to reopen, so no window appears.
-  static func activate() {
-    guard let app = preferred, let id = Bundle(url: app)?.bundleIdentifier else { return }
-    NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.activate()
+  /// Returns false when it does not run, for example because the user has quit it.
+  static func activate() -> Bool {
+    guard let app = preferred, let id = Bundle(url: app)?.bundleIdentifier,
+          let running = NSRunningApplication.runningApplications(withBundleIdentifier: id).first else { return false }
+    running.activate()
+    return true
   }
 
   static func open() {
