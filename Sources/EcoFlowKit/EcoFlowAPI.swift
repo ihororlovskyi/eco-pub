@@ -7,6 +7,8 @@ public protocol EcoFlowAPI: Sendable {
   /// The serial number of the main device in the STREAM system `sn` belongs to.
   func mainSerial(sn: String) async throws -> String
   func setOutlet(sn: String, kind: DeviceKind, outlet: OutletID, on: Bool) async throws
+  /// Sets the AC charging limit of a DELTA 2.
+  func setChargeLimit(sn: String, watts: Int) async throws
 }
 
 extension EcoFlowAPI {
@@ -15,7 +17,7 @@ extension EcoFlowAPI {
   public func snapshots() async throws -> [DeviceSnapshot] {
     let list = try await devices()
     var result: [DeviceSnapshot] = []
-    var systemLevels: [String: Double] = [:]
+    var systems: [String: StreamSystem] = [:]
     for device in list {
       try Task.checkCancellation()
       var quotas: [String: JSONValue] = [:]
@@ -33,7 +35,7 @@ extension EcoFlowAPI {
       var snapshot = QuotaParser.snapshot(device: device, quotas: quotas)
       snapshot.readFailed = readFailed
       snapshot.isUnsupported = isUnsupported
-      systemLevels[device.sn] = QuotaParser.systemLevel(quotas)
+      if !quotas.isEmpty { systems[device.sn] = QuotaParser.system(sn: device.sn, quotas: quotas) }
       result.append(snapshot)
     }
     for index in result.indices {
@@ -42,7 +44,8 @@ extension EcoFlowAPI {
       guard device.online, device.kind.isStreamBattery, !device.isUnsupported else { continue }
       try Task.checkCancellation()
       do {
-        result[index].batteryPercent = systemLevels[try await mainSerial(sn: device.sn)]
+        result[index].system = systems[try await mainSerial(sn: device.sn)]
+        result[index].batteryPercent = result[index].system?.batteryPercent
       } catch EcoFlowError.api(code: EcoFlowError.deviceNotAllowed, _) {
         result[index].isUnsupported = true
       } catch {
@@ -141,6 +144,11 @@ public struct OpenAPIClient: EcoFlowAPI {
 
   public func setOutlet(sn: String, kind: DeviceKind, outlet: OutletID, on: Bool) async throws {
     let body = try CommandBuilder.setOutlet(sn: sn, kind: kind, outlet: outlet, on: on)
+    _ = try await call(method: "PUT", path: "/iot-open/sign/device/quota", body: body)
+  }
+
+  public func setChargeLimit(sn: String, watts: Int) async throws {
+    let body = try CommandBuilder.setChargeLimit(sn: sn, watts: watts)
     _ = try await call(method: "PUT", path: "/iot-open/sign/device/quota", body: body)
   }
 

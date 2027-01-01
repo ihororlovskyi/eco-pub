@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.0.2] - 2026-12-31
+
+### Added
+
+1. AC charging limit of a DELTA 2: 200 to 1200 W in steps of 200, in a submenu under the device.
+2. A row for the whole STREAM system with its charge and the power that enters and leaves it, and the
+   power through the plug of every STREAM battery.
+3. The power that enters a DELTA 2 or RIVER 2 Pro, beside the power it gives.
+4. New icon in the menu bar with the charge inside the barrel, no longer beside it. A bolt and open sides
+   mean that the battery with this charge is charging. A dash means that the charge is not known, the EF
+   logo that no keys are saved.
+5. The icon is red with an exclamation mark while AC1 or AC2 of a connected STREAM battery in the menu is
+   off.
+6. **Battery percentage in the menu bar**, a setting that shows the EF logo instead of the number when it is
+   off.
+
+### Changed
+
+1. Settings has three tabs: General, API and Devices.
+
+### Fixed
+
+1. `Open Terminal` and `Run in Terminal` in the update window work again after you have quit the terminal.
+
 ## [0.0.1] - 2026-12-29
 
 First public version.

@@ -59,7 +59,7 @@ import Testing
     }
 
     // The picture of the README, without the candidate suffix.
-    let readme = StatusMenu(model: demo, versionTag: "v0.0.1")
+    let readme = StatusMenu(model: demo, versionTag: "v0.0.2")
     readme.rebuild()
     try SnapshotRenderer.png(of: SnapshotRenderer.preview(of: readme), appearance: .aqua, scale: 2)
       .write(to: directory.appendingPathComponent("readme-menu@2x.png"))
@@ -69,7 +69,10 @@ import Testing
     for (name, model) in [("settings-empty", demo), ("settings-stored", mock), ("settings-many", many), ("settings-off", off)] {
       let settings = SettingsWindow(model: model, loginItem: MockLoginItem())
       settings.reload()
-      try content(name, settings.window)
+      for tab in SettingsWindow.Tab.allCases {
+        settings.select(tab)
+        try content("\(name)-\(tab.rawValue.lowercased())", settings.window)
+      }
     }
 
     let icon = testIcon()
@@ -109,13 +112,21 @@ import Testing
     }
   }
 
-  /// The status item as `[icon] NN%`, plus one sheet of every state.
+  /// One sheet of every state of the status item.
   private func menuBar(to directory: URL) throws {
-    // The last one is switched off.
-    let states: [(level: Int?, isEnabled: Bool)] = [(nil, true), (0, true), (50, true), (100, true), (nil, false)]
-    for (theme, ink, paper) in [("light", NSColor.black, NSColor.white), ("dark", .white, NSColor(white: 0.15, alpha: 1))] {
-      for scale in [1, 2] {
-        let cell: CGFloat = 72
+    var states: [(state: StatusIcon.State, showsPercentage: Bool)] = ([
+      .noKey, .noData(outletOff: false), .off, .noData(outletOff: true),
+    ] + [0, 9, 73, 100].map { .charge($0, isCharging: false, outletOff: false) } + [
+      .charge(73, isCharging: true, outletOff: false), .charge(100, isCharging: true, outletOff: false),
+      .charge(73, isCharging: false, outletOff: true), .charge(100, isCharging: true, outletOff: true),
+    ]).map { ($0, true) }
+    states += [(.charge(73, isCharging: true, outletOff: false), false), (.charge(73, isCharging: false, outletOff: true), false)]
+    let themes: [(String, NSAppearance.Name, NSColor, NSColor)] = [
+      ("light", .aqua, .black, .white), ("dark", .darkAqua, .white, NSColor(white: 0.15, alpha: 1)),
+    ]
+    for (theme, appearance, ink, paper) in themes {
+      for scale in [1, 2, 8] {
+        let cell: CGFloat = 32
         let size = NSSize(width: cell * CGFloat(states.count), height: 30)
         let rep = NSBitmapImageRep(
           bitmapDataPlanes: nil, pixelsWide: Int(size.width) * scale, pixelsHigh: Int(size.height) * scale,
@@ -124,23 +135,20 @@ import Testing
         rep.size = size
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        paper.setFill()
-        NSRect(origin: .zero, size: size).fill()
-        for (index, (level, isEnabled)) in states.enumerated() {
-          let x = cell * CGFloat(index) + 6
-          let image = StatusIcon.image(level: level, isEnabled: isEnabled)
-          // Template images are tinted by the menu bar; do the same here.
-          let tinted = NSImage(size: image.size, flipped: false) { rect in
-            image.draw(in: rect)
-            ink.set()
-            rect.fill(using: .sourceIn)
-            return true
+        try #require(NSAppearance(named: appearance)).performAsCurrentDrawingAppearance {
+          paper.setFill()
+          NSRect(origin: .zero, size: size).fill()
+          for (index, state) in states.enumerated() {
+            let image = StatusIcon.image(state.state, showsPercentage: state.showsPercentage)
+            // Template images are tinted by the menu bar; do the same here.
+            let tinted = !image.isTemplate ? image : NSImage(size: image.size, flipped: false) { rect in
+              image.draw(in: rect)
+              ink.set()
+              rect.fill(using: .sourceIn)
+              return true
+            }
+            tinted.draw(in: NSRect(x: cell * CGFloat(index) + 5, y: 4, width: image.size.width, height: image.size.height))
           }
-          tinted.draw(in: NSRect(x: x, y: 4, width: image.size.width, height: image.size.height))
-          StatusIcon.title(level: level).draw(at: NSPoint(x: x + 25, y: 7), withAttributes: [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.menuBarFont(ofSize: 0).pointSize, weight: .regular),
-            .foregroundColor: ink,
-          ])
         }
         NSGraphicsContext.restoreGraphicsState()
         try rep.representation(using: .png, properties: [:])!

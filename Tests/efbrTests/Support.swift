@@ -70,6 +70,28 @@ actor MockAPI: EcoFlowAPI {
     stations.append(("R331MOCK\(stations.count)", level, product))
   }
 
+  private var power: [String: (grid: Double, load: Double)] = [:]
+
+  /// What the main device says about the power of its system.
+  func setPower(_ sn: String, grid: Double, load: Double) { power[sn] = (grid, load) }
+
+  private var chargeLimit = 1200
+
+  func setChargeLimit(sn: String, watts: Int) async throws {
+    if let failure { throw failure }
+    commands.append("\(sn) limit \(watts)")
+    if !ignoresLimits { chargeLimit = watts }
+    failure = failureAfterLimit
+  }
+
+  private var ignoresLimits = false, failureAfterLimit: EcoFlowError?
+
+  /// Accepts the command, but the device keeps its limit.
+  func ignoreLimits() { ignoresLimits = true }
+
+  /// Accepts the command, and every later request fails.
+  func failAfterLimit(_ error: EcoFlowError) { failureAfterLimit = error }
+
   private var deviceName: String?
 
   func rename(_ name: String) { deviceName = name }
@@ -94,11 +116,15 @@ actor MockAPI: EcoFlowAPI {
     if refused.contains(sn) { throw EcoFlowError.api(code: "1006", message: "") }
     if sn.hasPrefix("BK01") { return ["powGetPvSum": .number(300)] }
     if let station = stations.first(where: { $0.sn == sn }) {
-      return ["pd.soc": .number(station.level), "pd.wattsOutSum": .number(92)]
+      return ["pd.soc": .number(station.level), "pd.wattsOutSum": .number(92), "mppt.cfgChgWatts": .number(Double(chargeLimit))]
     }
     let level = levels[Int(String(sn.last!))!].0
     var quotas: [String: JSONValue] = ["relay2Onoff": .bool(relayOn), "relay3Onoff": .bool(false), "powGetSchuko1": .number(240)]
     if !silent.contains(sn) { quotas["cmsBattSoc"] = .number(level) }
+    if let power = power[sn] {
+      quotas["powGetSysGrid"] = .number(power.grid)
+      quotas["powGetSysLoad"] = .number(power.load)
+    }
     return quotas
   }
 

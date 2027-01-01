@@ -107,6 +107,37 @@ func quotas(_ name: String) throws -> [String: JSONValue] {
     #expect(broken.kind == .powerStation && broken.batteryPercent == nil && broken.outputWatts == nil)
   }
 
+  @Test func powerStationInputAndChargeLimit() {
+    func read(_ product: String, _ quotas: [String: JSONValue]) -> DeviceSnapshot {
+      QuotaParser.snapshot(device: DeviceListItem(sn: "R331TEST", name: "s", online: true, productName: product), quotas: quotas)
+    }
+    let delta = read("DELTA 2", ["pd.wattsInSum": .number(123), "mppt.cfgChgWatts": .number(1200)])
+    #expect(delta.inputWatts == 123 && delta.chargeLimit == 1200)
+    #expect(read("DELTA 2 Max", ["mppt.cfgChgWatts": .number(1200)]).chargeLimit == nil)
+    #expect(read("DELTA 2", [:]).chargeLimit == nil)
+    // A RIVER 2 Pro sends no sum. One of its inputs alone would be too low.
+    #expect(read("RIVER 2 Pro", ["inv.inputWatts": .number(90), "mppt.inWatts": .number(0)]).inputWatts == 90)
+    #expect(read("RIVER 2 Pro", ["inv.inputWatts": .number(90), "mppt.inWatts": .number(50)]).inputWatts == 140)
+    #expect(read("RIVER 2 Pro", ["inv.inputWatts": .number(90)]).inputWatts == nil)
+  }
+
+  @Test(arguments: [
+    (840, 45, true), (30, 0, true), (4279.3, 366, true),
+    // The power only passes through, or the difference is a loss.
+    (840, 840, false), (1000, 910, false), (15, 0, false), (0, 300, false), (0, 0, false),
+    (nil, 45, false), (840, nil, false),
+  ] as [(Double?, Double?, Bool)]) func chargingNeedsMoreInThanOut(_ input: Double?, _ output: Double?, _ isCharging: Bool) {
+    #expect(StreamSystem(id: "a", batteryPercent: 50, inputWatts: input, outputWatts: output).isCharging == isCharging)
+    var station = DeviceSnapshot(sn: "R331TEST", name: "s", online: true, kind: .powerStation, batteryPercent: 50, outlets: [])
+    station.inputWatts = input
+    station.outputWatts = output
+    #expect(station.isCharging == isCharging)
+    // The plug of one STREAM battery says nothing about the system its charge belongs to.
+    var stream = station
+    stream.kind = .streamWithTwoOutlets
+    #expect(!stream.isCharging)
+  }
+
   @Test func missingRelayStateIsNotShownAsOff() {
     let plug = DeviceListItem(sn: "HW52AAAA", name: "Smart Plug", online: true)
     #expect(QuotaParser.snapshot(device: plug, quotas: [:]).outlets.isEmpty)
@@ -154,6 +185,18 @@ func quotas(_ name: String) throws -> [String: JSONValue] {
     {"sn": "HW52TEST00000003", "cmdCode": "WN511_SOCKET_SET_PLUG_SWITCH_MESSAGE", "params": {"plugSwitch": 0}}
     """.utf8))
     #expect(JSONValue.object(body) == expected)
+  }
+
+  /// The command a real DELTA 2 accepted and confirmed on 2026-12-31.
+  @Test func chargeLimitOfADelta2() throws {
+    let body = try CommandBuilder.setChargeLimit(sn: "R331TEST", watts: 1000)
+    let expected = try JSONValue.parse(Data("""
+    {"sn": "R331TEST", "moduleType": 5, "operateType": "acChgCfg", "params": {"chgWatts": 1000, "chgPauseFlag": 255}}
+    """.utf8))
+    #expect(JSONValue.object(body) == expected)
+    for watts in [0, 199, 1201] {
+      #expect(throws: EcoFlowError.self) { try CommandBuilder.setChargeLimit(sn: "R331TEST", watts: watts) }
+    }
   }
 
   @Test func rejectsOutletTheDeviceLacks() {

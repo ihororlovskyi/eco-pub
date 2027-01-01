@@ -28,9 +28,13 @@ final class Updater: NSObject {
   private let fetch: @MainActor (URL) async throws -> (Data, URLResponse)
   private let open: (URL) -> Void
   private let prepare: @MainActor (String) async -> Bool
-  private let activateTerminal: @MainActor () -> Void
-  private let launchTerminal: @MainActor () -> Void
+  /// Returns false when the terminal does not run.
+  private let activateTerminal: @MainActor () -> Bool
+  /// Returns when the terminal has started or could not be started.
+  private let launchTerminal: @MainActor () async -> Void
   private var terminalOpened = false
+  /// A start can take seconds. Further clicks wait for it instead of asking macOS again.
+  private(set) var isLaunchingTerminal = false
   /// The command already handed to the terminal, so repeated clicks open nothing new.
   private var handedOver: (command: String, attempt: Int, prepared: Bool)?
   /// Tells a late answer of an abandoned attempt from the current one with the same command.
@@ -46,8 +50,8 @@ final class Updater: NSObject {
        fetch: @escaping @MainActor (URL) async throws -> (Data, URLResponse) = Updater.download,
        open: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
        prepare: @escaping @MainActor (String) async -> Bool = { await TerminalLauncher.prepare($0) },
-       activateTerminal: @escaping @MainActor () -> Void = { TerminalLauncher.activate() },
-       launchTerminal: @escaping @MainActor () -> Void = { TerminalLauncher.open() }) {
+       activateTerminal: @escaping @MainActor () -> Bool = { TerminalLauncher.activate() },
+       launchTerminal: @escaping @MainActor () async -> Void = { await TerminalLauncher.open() }) {
     self.info = info
     self.method = method
     self.icon = icon
@@ -87,7 +91,8 @@ final class Updater: NSObject {
     guard state != .noRelease, state != .checking else { return }
     state = .checking
     handedOver = nil
-    terminalOpened = false
+    // A terminal that is still starting stays the one to bring forward.
+    if !isLaunchingTerminal { terminalOpened = false }
     copyRow.isHidden = true
     render()
     Task {
@@ -130,8 +135,8 @@ final class Updater: NSObject {
     guard availableTag != nil else { return }
     guard let command = method().command else { return render() }
     if let handedOver, handedOver.command == command {
-      if handedOver.prepared { activateTerminal() }
-      return
+      // Still being prepared, or offered to copy. A terminal that was quit has lost the command.
+      if !handedOver.prepared || activateTerminal() { return }
     }
     // Recorded before the wait, so a double click cannot start a second one.
     attempts += 1
@@ -157,13 +162,16 @@ final class Updater: NSObject {
     NSPasteboard.general.setString(command, forType: .string)
   }
 
-  /// Opens the terminal once; a running one may open a window on every further request.
+  /// Opens the terminal once, and again after the user has quit it: a running one may open a window
+  /// on every further request.
   @objc private func openTerminal() {
-    if terminalOpened {
-      activateTerminal()
-    } else {
-      terminalOpened = true
-      launchTerminal()
+    // Until it has started, the terminal does not count as running.
+    if isLaunchingTerminal || (terminalOpened && activateTerminal()) { return }
+    terminalOpened = true
+    isLaunchingTerminal = true
+    Task {
+      await launchTerminal()
+      isLaunchingTerminal = false
     }
   }
 

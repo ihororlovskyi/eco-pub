@@ -8,10 +8,13 @@ import Observation
 final class AppModel {
   static let enabledKey = "enabled"
   static let hiddenKey = "hiddenDevices"
+  static let percentageKey = "showsPercentage"
   static let unreadableKeysMessage = "Couldn’t read the keys from Keychain. Showing sample devices."
 
   /// Switched off, the app reads no device and sends no command.
   private(set) var isEnabled: Bool
+  /// The icon in the menu bar holds the charge, or the EF logo instead of it.
+  private(set) var showsPercentage: Bool
   private(set) var devices: [DeviceSnapshot] = []
   /// Fingerprints of the devices left out of the menu. A new device is shown until it is hidden.
   private var hidden: Set<String>
@@ -22,6 +25,8 @@ final class AppModel {
   /// Commands not yet confirmed by a read of the device, by outlet. Their switches wait.
   private(set) var pending: [String: PendingCommand] = [:]
   private(set) var hasStoredKeys: Bool
+  /// Started with sample devices on purpose: nobody has looked whether keys are stored.
+  private var skippedStore: Bool
   private(set) var storedRegion: Region?
 
   private var api: EcoFlowAPI
@@ -54,7 +59,9 @@ final class AppModel {
     self.settleDelay = settleDelay
     self.defaults = defaults
     isEnabled = defaults.object(forKey: Self.enabledKey) as? Bool ?? true
+    showsPercentage = defaults.object(forKey: Self.percentageKey) as? Bool ?? true
     hidden = Set(defaults.stringArray(forKey: Self.hiddenKey) ?? [])
+    skippedStore = forceDemo
     let stored = forceDemo ? .none : store.read()
     if case .found(let credentials) = stored {
       api = makeClient(credentials)
@@ -70,9 +77,14 @@ final class AppModel {
     if startPolling { startPollingLoop() }
   }
 
+  enum Setting: Equatable {
+    case outlet(isOn: Bool)
+    case chargeLimit(Int)
+  }
+
   struct PendingCommand: Equatable {
-    /// What the switch shows until the device is read again.
-    var isOn: Bool
+    /// What the menu shows until the device is read again.
+    var shown: Setting
     /// The first refresh that may contradict it. Older ones do not know about the command.
     var confirmingRefresh = Int.max
   }
@@ -93,10 +105,20 @@ final class AppModel {
     SHA256.hash(data: Data(sn.utf8)).map { String(format: "%02x", $0) }.joined()
   }
 
-  /// The lowest level among the connected batteries in the menu, or nil when there is no real
+  /// What the icon in the menu bar shows.
+  var indicator: StatusIcon.State {
+    guard isEnabled else { return .off }
+    if isDemo, !hasStoredKeys, !skippedStore { return .noKey }
+    guard let level = menuBarLevel, let battery = lowestBattery else { return .noData(outletOff: hasOutletOff) }
+    return .charge(level, isCharging: battery.isCharging, outletOff: hasOutletOff)
+  }
+
+  var menuBarLevel: Int? { lowestBattery?.batteryPercent.map { Int($0.rounded()) } }
+
+  /// The connected battery in the menu with the lowest level, or nil when there is no real
   /// reading. Power stations count only when the menu has no STREAM battery open to the API.
   /// Sample data and the readings of a failed refresh never count.
-  var menuBarLevel: Int? {
+  private var lowestBattery: DeviceSnapshot? {
     guard !isDemo, !refreshFailed else { return nil }
     let visible = visibleDevices
     let streams = visible.filter { $0.kind.isStreamBattery && !$0.isUnsupported }
@@ -106,7 +128,27 @@ final class AppModel {
     guard !online.contains(where: {
       $0.kind == .other ? $0.readFailed : $0.kind.hasBattery && !$0.isUnsupported && $0.batteryPercent == nil
     }) else { return nil }
-    return online.compactMap(\.batteryPercent).min().map { Int($0.rounded()) }
+    return online.filter { $0.batteryPercent != nil }.min { $0.batteryPercent! < $1.batteryPercent! }
+  }
+
+  /// The STREAM systems of the batteries in the menu.
+  var streamSystems: [StreamSystem] {
+    visibleDevices.compactMap(\.system).reduce(into: []) { known, system in
+      if !known.contains(where: { $0.id == system.id }) { known.append(system) }
+    }
+  }
+
+  /// An AC outlet of a connected STREAM battery in the menu is off. The last known state counts
+  /// also after a failed refresh: a lost connection must not look like an outlet back on.
+  var hasOutletOff: Bool {
+    !isDemo && visibleDevices.contains { device in
+      device.online && device.kind.isStreamBattery && device.outlets.contains { !$0.isOn }
+    }
+  }
+
+  func setShowsPercentage(_ shows: Bool) {
+    showsPercentage = shows
+    defaults.set(shows, forKey: Self.percentageKey)
   }
 
   func setEnabled(_ enabled: Bool) {
@@ -139,7 +181,7 @@ final class AppModel {
       guard request == latestRefresh else { return }
       devices = snapshots
       for (key, command) in pending where request < command.confirmingRefresh {
-        setOutletState(key: key, isOn: command.isOn)
+        show(command.shown, key: key)
       }
       lastUpdated = Date()
       refreshFailed = false
@@ -165,37 +207,57 @@ final class AppModel {
     guard account ?? current == current, !refreshFailed, pending[key] == nil,
           let now = devices.first(where: { $0.sn == device.sn }), now.online,
           now.outlets.first(where: { $0.id == outlet.id })?.isOn == outlet.isOn else { return }
-    let target = !outlet.isOn
-    pending[key] = PendingCommand(isOn: target)
-    setOutletState(key: key, isOn: target)
+    let target = !outlet.isOn, client = api
+    await send(.outlet(isOn: target), insteadOf: .outlet(isOn: outlet.isOn), key: key, label: "\(device.name) \(outlet.id.title)") {
+      try await client.setOutlet(sn: device.sn, kind: device.kind, outlet: outlet.id, on: target)
+    }
+  }
+
+  /// Like `toggle`: nothing is sent once the limit the user saw no longer holds.
+  func setChargeLimit(_ device: DeviceSnapshot, watts: Int, account: Int? = nil) async {
+    let key = limitKey(device)
+    let current = generation
+    guard account ?? current == current, !refreshFailed, pending[key] == nil,
+          let seen = device.chargeLimit, seen != watts,
+          let now = devices.first(where: { $0.sn == device.sn }), now.online, now.chargeLimit == seen else { return }
+    let client = api
+    await send(.chargeLimit(watts), insteadOf: .chargeLimit(seen), key: key, label: "\(device.name) charging limit") {
+      try await client.setChargeLimit(sn: device.sn, watts: watts)
+    }
+  }
+
+  private func send(_ target: Setting, insteadOf previous: Setting, key: String, label: String,
+                    _ request: @escaping @Sendable () async throws -> Void) async {
+    let current = generation
+    pending[key] = PendingCommand(shown: target)
+    show(target, key: key)
 
     // A command still waiting for the network must not leave after the app is switched off.
-    let client = api
     let command = Task {
       try Task.checkCancellation()
-      try await client.setOutlet(sn: device.sn, kind: device.kind, outlet: outlet.id, on: target)
+      try await request()
     }
     commands[key] = command
     var failure: String?
     do {
       try await command.value
     } catch {
-      failure = "\(device.name) \(outlet.id.title): \(error.localizedDescription)"
+      failure = "\(label): \(error.localizedDescription)"
     }
     guard current == generation else { return }
     commands[key] = nil
     if let failure {
-      // A lost answer does not say whether the relay switched: show the last known state
-      // and keep the switch blocked until the device has been read.
-      pending[key]?.isOn = outlet.isOn
-      setOutletState(key: key, isOn: outlet.isOn)
+      // A lost answer does not say whether the device obeyed: show the last known state
+      // and keep the control blocked until the device has been read.
+      pending[key]?.shown = previous
+      show(previous, key: key)
       lastError = failure
     }
-    // The cloud reports the new relay state a moment after the command.
+    // The cloud reports the new state a moment after the command.
     try? await Task.sleep(for: settleDelay ?? .seconds(isDemo ? 0.2 : 3))
     guard current == generation else { return }
     // Should this refresh fail, the acknowledged state stays on screen.
-    if failure == nil { setOutletState(key: key, isOn: target) }
+    if failure == nil { show(target, key: key) }
     pending[key]?.confirmingRefresh = latestRefresh + 1
     await refresh()
     if let failure, current == generation { lastError = failure }
@@ -203,6 +265,12 @@ final class AppModel {
 
   func isPending(_ device: DeviceSnapshot, _ outlet: Outlet) -> Bool {
     pending[pendingKey(device, outlet)] != nil
+  }
+
+  /// The limit that waits for a read of the device.
+  func pendingChargeLimit(_ device: DeviceSnapshot) -> Int? {
+    guard case .chargeLimit(let watts)? = pending[limitKey(device)]?.shown else { return nil }
+    return watts
   }
 
   /// Returns false when the keys could not be stored; nothing changes then.
@@ -218,6 +286,7 @@ final class AppModel {
       return false
     }
     hasStoredKeys = true
+    skippedStore = false
     storedRegion = region
     switchAccount(to: makeClient(credentials), demo: false)
     Task { await refresh() }
@@ -229,6 +298,7 @@ final class AppModel {
   func forgetKeys() -> Bool {
     guard store.remove() else { return false }
     hasStoredKeys = false
+    skippedStore = false
     storedRegion = nil
     switchAccount(to: DemoAPI(), demo: true)
     Task { await refresh() }
@@ -262,7 +332,11 @@ final class AppModel {
     pending = pending.filter { request < $0.value.confirmingRefresh }
   }
 
-  private func setOutletState(key: String, isOn: Bool) {
+  private func limitKey(_ device: DeviceSnapshot) -> String { "\(device.sn)/chargeLimit" }
+
+  /// A charging limit stays as the device last reported it; the menu shows the pending one apart.
+  private func show(_ setting: Setting, key: String) {
+    guard case .outlet(let isOn) = setting else { return }
     for d in devices.indices {
       for o in devices[d].outlets.indices where pendingKey(devices[d], devices[d].outlets[o]) == key {
         devices[d].outlets[o].isOn = isOn

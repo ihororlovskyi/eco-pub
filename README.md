@@ -10,9 +10,9 @@ the working name `efbr`.
 
 ![EcoPub menu in demo mode](docs/screenshot.png)
 
-Status: 0.0.1. Reading and switching are built on the official EcoFlow IoT Open API.
-Both have been checked with a real STREAM system of several batteries, and reading also with
-a DELTA 2 and a RIVER 2 Pro.
+Status: 0.0.2. Reading and switching are built on the official EcoFlow IoT Open API.
+Both have been checked with a real STREAM system of several batteries, reading also with
+a DELTA 2 and a RIVER 2 Pro, and the charging limit with a DELTA 2.
 
 ## Requirements
 
@@ -41,7 +41,8 @@ clone, run `./install.sh uninstall` first.
 brew update && brew upgrade --cask eco-pub
 ```
 
-After an update macOS may ask again to let EcoPub read its Keychain item: allow it.
+After an update macOS asks again to let EcoPub read its Keychain item: allow it. It also switches
+**Launch at Login** off: switch it on again in **Settings…**.
 
 </details>
 
@@ -52,7 +53,7 @@ After an update macOS may ask again to let EcoPub read its Keychain item: allow 
 brew uninstall --cask eco-pub
 ```
 
-The keys stay in the login Keychain. **Settings…** -> **Forget keys** removes them before you
+The keys stay in the login Keychain. **Settings…** -> **API** -> **Forget keys** removes them before you
 uninstall, and this command removes them later:
 
 ```sh
@@ -77,33 +78,47 @@ git clone https://github.com/ihororlovskyi/eco-pub.git && cd eco-pub && ./instal
 1. Sign in to the Developer Platform with your EcoFlow app account and apply to become a
    developer; EcoFlow approves the application by email.
 2. Open the Access Key section and create a key pair (access key and secret key).
-3. Click the EF icon in the menu bar, choose **Settings…**, paste both keys and pick the
+3. Click the EF icon in the menu bar, choose **Settings…** -> **API**, paste both keys and pick the
    server that matches your account region (Europe: `api-e.ecoflow.com`).
 
 The keys go to your login Keychain (item `com.ihororlovskyi.efbr`), are never shown again and
 are sent only to sign requests to the EcoFlow server you picked. macOS may ask to let EcoPub
-read the item: allow it, or the app shows sample devices. **Settings…** -> **Forget keys**
+read the item: allow it, or the app shows sample devices. **Settings…** -> **API** -> **Forget keys**
 removes them.
 
 ## Use
 
-Click the EF icon to see your devices.
+Click the barrel in the menu bar to see your devices. It shows:
+
+| Icon | Meaning |
+| --- | --- |
+| a number | charge of your STREAM system, or the lowest one if you have several |
+| a bolt before the number, open sides | the battery with this charge is charging |
+| red with an exclamation mark | AC1 or AC2 of a connected STREAM battery in the menu is off |
+| a dash | the charge is not known now |
+| the EF logo | no keys are saved, or the percentage is switched off in Settings; gray while EcoPub is switched off |
 
 1. **AC1**, **AC2** and **On** / **Off** are switches: one click turns the real outlet on or
    off at once, without a question. Green means on.
-2. The devices are read every 60 seconds. The round arrow beside **Updated** reads them now.
-3. The line under the name of a device says:
+2. **AC charging limit** under a DELTA 2 sets how fast it charges from the grid, 200 to 1200 W.
+3. The devices are read every 60 seconds. The round arrow beside **Updated** reads them now.
+4. The line under the name of a device says:
 
 | Text | Meaning |
 | --- | --- |
-| `64% · 45 W out` | charge of a DELTA or RIVER and the power it gives |
+| `64% · 840 W in · 45 W out` | charge of a DELTA, a RIVER or the whole STREAM system, the power that enters it and the power it gives |
+| `620 W in` | power through the plug of one STREAM battery, with what goes on to its outlets |
 | `offline` | EcoFlow says that the device is not connected |
 | `no data` | connected, but its values could not be read |
 | `not available in API` | EcoFlow does not open this device to the API |
 
-**Settings…** -> **Devices in the menu** has a checkbox for every device. One switched off there
+**Settings…** -> **Devices** has a checkbox for every device. One switched off there
 is left out of the menu and of the charge in the menu bar. EcoPub still reads it, because it can
 be the device that knows the charge of a STREAM system. New devices are shown.
+
+**Battery percentage in the menu bar** in **Settings…** -> **General** shows the EF logo in place of the
+number and the bolt when you switch it off. The dash and the red warning stay, and the tooltip still names
+the charge.
 
 **Enabled**, under About in the menu and first in Settings, switches EcoPub off and on. While
 it is off, the icon is gray, no device is read and no command is sent. The outlets stay as they are.
@@ -111,13 +126,16 @@ it is off, the icon is gray, no device is read and no command is sent. The outle
 ## Limits
 
 1. The API gives one charge for a whole STREAM system, not one for each battery. EcoPub shows it
-   only beside the icon in the menu bar, not under the names of the batteries.
+   in the menu bar and in the **STREAM system** row, not under the names of the
+   batteries. The powers of the batteries do not add up to the one of the system when one battery is
+   plugged into another.
 2. The charge comes from the main device of the system. While that one is offline or gives no
    answer, the menu bar shows no number.
 3. Which devices the API opens is up to EcoFlow. One with `not available in API` can still work
    in the EcoFlow app; EcoPub cannot read or switch it.
-4. A DELTA or RIVER open to the API shows its charge and output; EcoPub does not switch its
-   outlets. Its charge reaches the menu bar only when the menu has no STREAM battery that the
+4. A DELTA or RIVER open to the API shows its charge and power; EcoPub does not switch its
+   outlets. The charging limit can be set only on a DELTA 2, and its Optimized and Quiet modes are only
+   in the EcoFlow app. Its charge reaches the menu bar only when the menu has no STREAM battery that the
    API opens.
 5. EcoPub needs the internet and the EcoFlow cloud: there is no local connection.
 
@@ -142,7 +160,8 @@ scripts/bundle.sh --release    # build/release/EcoPub-v<version>.zip
 2. A STREAM outlet switch sends `PUT /iot-open/sign/device/quota` with
    `cfgRelay2Onoff` (AC1) or `cfgRelay3Onoff` (AC2) to that device's own serial number; a
    smart plug switch sends `WN511_SOCKET_SET_PLUG_SWITCH_MESSAGE`.
-3. Every request is signed with HMAC-SHA256 as the platform documents.
+3. The charging limit of a DELTA 2 is sent as `acChgCfg` with `chgWatts`.
+4. Every request is signed with HMAC-SHA256 as the platform documents.
 
 The API client lives in `Sources/EcoFlowKit` behind the `EcoFlowAPI` protocol; the demo
 implements the same protocol.

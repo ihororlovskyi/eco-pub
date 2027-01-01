@@ -162,6 +162,13 @@ import Testing
     #expect(StatusMenu.reading(for: station) == "99%")
     station.outputWatts = 92
     #expect(StatusMenu.reading(for: station) == "99% · 92 W out")
+    station.inputWatts = 123
+    #expect(StatusMenu.reading(for: station) == "99% · 123 W in · 92 W out")
+    station.inputWatts = nil
+    let system = StreamSystem(id: "BK11", batteryPercent: 77, inputWatts: 4279.3, outputWatts: 366)
+    #expect(StatusMenu.reading(for: system) == "77% · 4279 W in · 366 W out")
+    device.inputWatts = 2138.4
+    #expect(StatusMenu.reading(for: device) == "2138 W in")
     station.batteryPercent = nil
     #expect(StatusMenu.reading(for: station) == "92 W out" && StatusMenu.problem(of: station) == "no data")
     device.isUnsupported = true
@@ -185,6 +192,7 @@ import Testing
   private func form(_ model: AppModel) -> SettingsWindow {
     let form = SettingsWindow(model: model, loginItem: MockLoginItem())
     form.reload()
+    form.select(.devices)
     return form
   }
 
@@ -324,6 +332,61 @@ import Testing
     return settings
   }
 
+  @Test func threeTabsHoldTheSettings() throws {
+    let form = settings(account(MockAPI()))
+    let toolbar = try #require(form.window.toolbar)
+    #expect(toolbar.items.map(\.label) == ["General", "API", "Devices"])
+    func shown(_ view: NSView) -> Bool { view.window === form.window }
+    let places: [(NSView, String)] = [
+      (form.enabled, "General"), (form.login, "General"), (form.percentage, "General"),
+      (form.accessKey, "API"), (form.server, "API"), (form.forgetButton, "API"), (form.saveButton, "API"),
+      (form.devicesNote, "Devices"),
+    ]
+    #expect(toolbar.selectedItemIdentifier?.rawValue == "General")
+    form.accessKey.stringValue = "fake"
+    for item in toolbar.items.reversed() {
+      NSApp.sendAction(try #require(item.action), to: item.target, from: item)
+      #expect(toolbar.selectedItemIdentifier == item.itemIdentifier)
+      for (view, tab) in places { #expect(shown(view) == (tab == item.label), "\(tab) in \(item.label)") }
+    }
+    // Another tab does not drop what was typed.
+    #expect(form.accessKey.stringValue == "fake")
+  }
+
+  /// The field still holds the keyboard when the tab changes.
+  @Test func unfinishedTypingSurvivesAnotherTab() throws {
+    let form = settings(account(MockAPI()))
+    form.select(.api)
+    for (field, text) in [(form.accessKey, "typed-access"), (form.secretKey, "typed-secret")] {
+      #expect(form.window.makeFirstResponder(field))
+      let editor = try #require(field.currentEditor() as? NSTextView)
+      editor.insertText(text, replacementRange: editor.selectedRange())
+      form.select(.devices)
+      form.select(.api)
+      #expect(field.stringValue == text)
+    }
+    #expect(form.saveButton.isEnabled)
+    // Opening the window again starts with empty fields.
+    form.reload()
+    #expect(form.accessKey.stringValue.isEmpty && form.secretKey.stringValue.isEmpty && !form.saveButton.isEnabled)
+  }
+
+  @Test func percentageCanBeLeftOutOfTheMenuBar() async throws {
+    try await withDefaults("percentage") { defaults in
+      let model = account(MockAPI(), defaults: defaults)
+      await model.refresh()
+      let form = settings(model)
+      #expect(model.showsPercentage && form.percentage.state == .on)
+      form.percentage.performClick(nil)
+      #expect(!model.showsPercentage)
+      // The choice survives a restart, and the charge itself stays known.
+      let next = account(MockAPI(), defaults: defaults)
+      await next.refresh()
+      #expect(!next.showsPercentage && next.menuBarLevel == 51)
+      #expect(settings(next).percentage.state == .off)
+    }
+  }
+
   @Test func storedKeysAreNeverShown() {
     let form = settings(account(MockAPI()))
     #expect(form.window.title == "EcoPub Settings")
@@ -418,11 +481,11 @@ import Testing
   }
 
   /// The box around the ink inside `area`, in points from the top left corner.
-  private func ink(_ image: NSImage, in area: NSRect) -> NSRect {
+  private func ink(_ image: NSImage, in area: NSRect, above alpha: Double = 0.5) -> NSRect {
     let rep = bitmap(image)
     var box = NSRect.null
     for y in Int(area.minY) * scale..<Int(area.maxY) * scale {
-      for x in Int(area.minX) * scale..<Int(area.maxX) * scale where rep.colorAt(x: x, y: y)!.alphaComponent > 0.5 {
+      for x in Int(area.minX) * scale..<Int(area.maxX) * scale where rep.colorAt(x: x, y: y)!.alphaComponent > alpha {
         box = box.union(NSRect(x: x, y: y, width: 1, height: 1))
       }
     }
@@ -434,68 +497,149 @@ import Testing
     abs(size.width - width) < 0.11 && abs(size.height - height) < 0.11
   }
 
-  @Test(arguments: [nil, 0, 50, 100]) func markMatchesTheDesign(_ level: Int?) {
-    let image = StatusIcon.image(level: level)
-    #expect(image.isTemplate)
-    #expect(near(ink(image, in: NSRect(x: 0, y: 0, width: 22, height: 22)).size, 22, 22))
-    #expect(near(ink(image, in: NSRect(x: 4, y: 8, width: 7, height: 9)).size, 6.37, 8))
-    #expect(near(ink(image, in: NSRect(x: 11, y: 8, width: 7, height: 9)).size, 6.37, 8))
-  }
-
-  /// Seven rivets on each side, lighter than the mark and in the gray of the mark while off.
-  @Test(arguments: [(true, 0.55), (false, 0.43)]) func rivets(_ isEnabled: Bool, _ alpha: Double) {
-    let rep = bitmap(StatusIcon.image(level: nil, isEnabled: isEnabled))
-    for y in [3.054, 5.78, 8.7, 11.691, 14.666, 17.535, 20.196] {
-      let row = Int(y * Double(scale))
-      for side in [Array(0..<rep.pixelsWide / 2), Array((rep.pixelsWide / 2..<rep.pixelsWide).reversed())] {
-        // The first ink from the edge is the rivet; go to its middle.
-        let edge = side.firstIndex { rep.colorAt(x: $0, y: row)!.alphaComponent > 0.3 } ?? 0
-        #expect(abs(rep.colorAt(x: side[edge + scale / 2], y: row)!.alphaComponent - alpha) < 0.02)
-      }
+  private let whole = NSRect(x: 0, y: 0, width: 22, height: 22)
+  private let states: [StatusIcon.State] = [.off, .noKey] + [false, true].flatMap { off in
+    [.noData(outletOff: off)] + [0, 9, 73, 100].flatMap { level in
+      [false, true].map { .charge(level, isCharging: $0, outletOff: off) }
     }
   }
 
-  @Test func switchedOffMarkIsGray() {
+  @Test func everyStateIs22Points() {
+    for state in states {
+      let image = StatusIcon.image(state)
+      #expect(image.size == NSSize(width: 22, height: 22))
+      let box = ink(image, in: whole, above: 0.2)
+      #expect(box.minX > 0 && box.maxX < 22 && box.minY >= 0 && box.maxY < 22, "\(state): \(box)")
+    }
+  }
+
+  /// The boxes of the approved pictures: the barrel, and the charging one with its open sides.
+  @Test func outlinesMatchTheDesign() {
+    #expect(near(ink(StatusIcon.image(.noKey), in: whole).size, 20.45, 21.43))
+    #expect(near(ink(StatusIcon.image(.charge(100, isCharging: false, outletOff: false)), in: whole).size, 20.45, 21.43))
+    #expect(near(ink(StatusIcon.image(.charge(100, isCharging: true, outletOff: false)), in: whole).size, 19.9, 21.43))
+    // EF
+    #expect(near(ink(StatusIcon.image(.noKey), in: NSRect(x: 4, y: 8, width: 14, height: 10)).size, 13.77, 8))
+  }
+
+  /// The sides are open only while the shown battery charges and no outlet is off.
+  @Test func onlyChargingOpensTheSides() {
+    for state in states {
+      let image = StatusIcon.image(state)
+      let gaps = [8.0, 15.0].map { y in ink(image, in: NSRect(x: 0, y: y, width: 3, height: 1), above: 0.2).isNull }
+      let isOpen = if case .charge(_, isCharging: true, outletOff: false) = state { true } else { false }
+      #expect(gaps == [isOpen, isOpen], "\(state)")
+    }
+  }
+
+  /// Every number has the height of the approved 100% and stays between the sides.
+  @Test func everyNumberFits() {
+    for level in 0...100 {
+      let box = StatusIconOutline.reading(level, bolt: false).boundingBoxOfPath
+      // 1, 4 and 7 are flat, the others are a little rounder than the line.
+      #expect(abs(box.height - 4.66) < 0.07 && abs(box.minY - 9.93) < 0.05, "\(level): \(box)")
+      #expect(box.minX > 2.9 && box.maxX < 19.1 && abs(box.midX - 11) < 0.01, "\(level): \(box)")
+      let charging = StatusIconOutline.reading(level, bolt: true).boundingBoxOfPath
+      #expect(charging.minX > 1 && charging.maxX < 21 && abs(charging.midX - 11) < 0.01, "\(level): \(charging)")
+      #expect(abs(charging.width - box.width - 3.885) < 0.01)
+    }
+  }
+
+  @Test func noDataIsADashWithoutANumber() {
+    let box = ink(StatusIcon.image(.noData(outletOff: false)), in: NSRect(x: 4, y: 8, width: 14, height: 9))
+    #expect(near(box.size, 7, 1))
+    #expect(near(ink(StatusIcon.image(.noData(outletOff: true)), in: NSRect(x: 4, y: 9, width: 14, height: 8)).size, 7, 1))
+  }
+
+  /// The warning has its own color for a light and a dark menu bar, and an exclamation mark.
+  @Test func outletOffDiffersInColorAndForm() throws {
+    func color(_ state: StatusIcon.State, _ name: NSAppearance.Name) throws -> NSColor {
+      var rep: NSBitmapImageRep?
+      let image = StatusIcon.image(state)
+      try #require(NSAppearance(named: name)).performAsCurrentDrawingAppearance { rep = bitmap(image) }
+      return try #require(rep?.colorAt(x: 11 * scale, y: 4 * scale))
+    }
+    for state in states {
+      let warns = switch state {
+        case .off, .noKey: false
+        case .noData(let off), .charge(_, _, let off): off
+      }
+      #expect(StatusIcon.image(state).isTemplate == !warns)
+      let mark = try color(state, .aqua)
+      #expect((mark.alphaComponent > 0.5) == warns, "\(state)")
+      guard warns else { continue }
+      let dark = try color(state, .darkAqua)
+      #expect(mark.redComponent < 0.85 && dark.redComponent > 0.95, "\(state): \(mark) \(dark)")
+      #expect(mark.redComponent > mark.greenComponent + 0.3 && dark.redComponent > dark.greenComponent + 0.3)
+    }
+  }
+
+  /// The same button and the same image, as when the menu bar turns dark behind a new desktop picture.
+  @Test func warningFollowsTheMenuBar() throws {
+    let button = NSButton(frame: NSRect(x: 0, y: 0, width: 22, height: 22))
+    button.isBordered = false
+    StatusIcon.apply(.noData(outletOff: true), to: button)
+    func green(_ name: NSAppearance.Name) throws -> CGFloat {
+      button.appearance = NSAppearance(named: name)
+      let rep = try #require(button.bitmapImageRepForCachingDisplay(in: button.bounds))
+      button.cacheDisplay(in: button.bounds, to: rep)
+      let side = rep.pixelsWide / 22
+      return try #require(rep.colorAt(x: 11 * side, y: 4 * side)).greenComponent
+    }
+    let light = try green(.vibrantLight), dark = try green(.vibrantDark)
+    #expect(light < 0.3 && dark > 0.4, "\(light) \(dark)")
+    #expect(try green(.vibrantLight) == light)
+  }
+
+  /// Without the percentage every known charge looks alike; the warning and the missing data still differ.
+  @Test func logoReplacesThePercentage() throws {
+    func picture(_ state: StatusIcon.State, _ shows: Bool = false) throws -> Data {
+      try #require(bitmap(StatusIcon.image(state, showsPercentage: shows)).tiffRepresentation)
+    }
+    let logo = try picture(.noKey)
+    for level in [0, 73, 100] {
+      for charging in [false, true] {
+        #expect(try picture(.charge(level, isCharging: charging, outletOff: false)) == logo)
+      }
+    }
+    let warning = StatusIcon.State.charge(73, isCharging: true, outletOff: true)
+    #expect(try picture(warning) != logo && picture(warning) != picture(warning, true))
+    #expect(!StatusIcon.image(warning, showsPercentage: false).isTemplate)
+    for state in [StatusIcon.State.off, .noData(outletOff: false), .noData(outletOff: true)] {
+      #expect(try picture(state) == picture(state, true))
+    }
+    // The words keep the charge.
     let button = NSButton()
-    StatusIcon.apply(level: nil, isEnabled: false, to: button)
-    #expect(button.title == "" && button.toolTip == "EcoPub, off")
-    let image = StatusIcon.image(level: nil, isEnabled: false)
-    #expect(image.isTemplate)
-    let rep = bitmap(image)
+    StatusIcon.apply(.charge(73, isCharging: true, outletOff: false), showsPercentage: false, to: button)
+    #expect(button.toolTip == "EcoPub, lowest battery 73%, charging" && button.accessibilityLabel() == button.toolTip)
+  }
+
+  @Test func switchedOffMarkIsGray() {
+    let rep = bitmap(StatusIcon.image(.off))
     var strongest = 0.0
     for y in 0..<rep.pixelsHigh { for x in 0..<rep.pixelsWide { strongest = max(strongest, rep.colorAt(x: x, y: y)!.alphaComponent) } }
     // Also where the rim crosses the outline.
     #expect(abs(strongest - 0.43) < 0.02)
   }
 
-  @Test func switchingOffAndOnRestoresTheCharge() {
+  @Test func wordsNameEveryState() {
     let button = NSButton()
-    func state(_ level: Int?, _ isEnabled: Bool) -> [String?] {
-      StatusIcon.apply(level: level, isEnabled: isEnabled, to: button)
-      #expect(button.toolTip == button.accessibilityLabel())
-      #expect(button.imagePosition == (button.title.isEmpty ? .imageOnly : .imageLeading))
-      return [button.title, button.toolTip]
+    button.title = "old"
+    let words: [(StatusIcon.State, String)] = [
+      (.off, "EcoPub, off"),
+      (.noKey, "EcoPub, API key not configured"),
+      (.noData(outletOff: false), "EcoPub, battery level unavailable"),
+      (.noData(outletOff: true), "EcoPub, battery level unavailable, an outlet is off"),
+      (.charge(0, isCharging: false, outletOff: false), "EcoPub, lowest battery 0%"),
+      (.charge(73, isCharging: true, outletOff: false), "EcoPub, lowest battery 73%, charging"),
+      (.charge(73, isCharging: false, outletOff: true), "EcoPub, lowest battery 73%, an outlet is off"),
+      (.charge(73, isCharging: true, outletOff: true), "EcoPub, lowest battery 73%, charging, an outlet is off"),
+    ]
+    for (state, text) in words {
+      StatusIcon.apply(state, to: button)
+      #expect(button.toolTip == text && button.accessibilityLabel() == text && button.image?.accessibilityDescription == text)
+      // The number is inside the picture.
+      #expect(button.title == "" && button.imagePosition == .imageOnly)
     }
-    #expect(state(51, true) == ["51%", "EcoPub, lowest battery 51%"])
-    // Off hides the number even when a reading is still there.
-    #expect(state(51, false) == ["", "EcoPub, off"])
-    #expect(state(nil, true) == ["", "EcoPub, battery level unavailable"])
-    #expect(state(0, true) == ["0%", "EcoPub, lowest battery 0%"])
-    #expect(state(0, false) == ["", "EcoPub, off"])
-    #expect(state(51, true) == ["51%", "EcoPub, lowest battery 51%"])
-  }
-
-  @Test func unavailableIsNotZero() {
-    let button = NSButton()
-    StatusIcon.apply(level: nil, to: button)
-    #expect(button.title == "")
-    #expect(button.imagePosition == .imageOnly)
-    #expect(button.toolTip == "EcoPub, battery level unavailable")
-    #expect(button.accessibilityLabel() == "EcoPub, battery level unavailable")
-    StatusIcon.apply(level: 0, to: button)
-    #expect(button.title == "0%")
-    #expect(button.imagePosition == .imageLeading)
-    #expect(button.toolTip == "EcoPub, lowest battery 0%")
-    #expect(button.accessibilityLabel() == "EcoPub, lowest battery 0%")
   }
 }
