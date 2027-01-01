@@ -22,7 +22,7 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent / "vm"))
-from tartvm import GUEST_DIR, Failed, Refused, Report, Skipped, VM, check_host, fingerprint, machines  # noqa: E402
+from tartvm import GUEST_DIR, Failed, Refused, Report, Skipped, VM, check_host, fingerprint  # noqa: E402
 from vmtest import extract, start_at_login  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -761,12 +761,12 @@ def run(args, output, work):
     (output / "requests.log").write_text("".join(json.dumps(item) + "\n" for item in app.requests()))
   finally:
     report.vm = None
-    vm.destroy()
+    vm.tidy()
   for name, (title, reason) in LIMITS.items():
     report.check(name, title, lambda: skip(reason))
   facts["finished"] = time.strftime("%Y-%m-%d %H:%M:%S %z")
   facts["template unchanged"] = fingerprint(args.template) == original
-  facts["test clone deleted"] = vm.name not in machines()
+  facts["test clone deleted"] = not vm.created
   report.save()
   counts = report.counts()
   print(", ".join(f"{count} {name}" for name, count in counts.items()) + f"\n{output}/report.md")
