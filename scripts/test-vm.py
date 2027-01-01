@@ -22,13 +22,15 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent / "vm"))
-from tartvm import GUEST_DIR, Failed, Refused, Report, Skipped, VM, check_host, fingerprint, machines  # noqa: E402
+from tartvm import GUEST_DIR, Failed, Refused, Report, Skipped, VM, check_host, fingerprint  # noqa: E402
+from vmtest import extract, start_at_login  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = "/Applications/EcoPub.app"
 BUNDLE = "com.ihororlovskyi.efbr"
 CASK = "ihororlovskyi/tap/eco-pub"
-SERVER = "api-e.ecoflow.com"
+# Both addresses the app knows, so that not even a mistake in the choice of the server reaches EcoFlow.
+SERVER, GLOBAL_SERVER = "api-e.ecoflow.com", "api.ecoflow.com"
 GATEKEEPER = "com.apple.coreservices.uiagent"
 KEYCHAIN = "com.apple.SecurityAgent"
 ESCAPE, W = 53, 13
@@ -39,7 +41,7 @@ LIMITS = {
   "vm-keychain-allow": ("Allow in the Keychain question after an update", "it needs a password, and the script never types one"),
   "vm-certificate": ("a candidate signed with the certificate of the owner", "the certificate does not go into a VM or a test"),
   "vm-terminal": ("Run in Terminal for an available update", "the released version is the newest one here"),
-  "vm-global-server": ("the global server", "only the European address leads to the made-up server"),
+  "vm-global-server": ("the global server", "its address leads to the made-up server too, but no check chooses it"),
 }
 REQUESTS = f"{GUEST_DIR}/requests.log"
 # The made-up account of vm/fake-ecoflow.py.
@@ -50,6 +52,7 @@ CANARY = "vm-test-canary"
 
 class EcoPub:
   """The installed app as its user sees it."""
+  bundle = BUNDLE
 
   def __init__(self, vm):
     self.vm = vm
@@ -71,6 +74,12 @@ class EcoPub:
   def status(self):
     item = self.vm.element(BUNDLE, "AXMenuBarItem", "")
     return item.get("label", "") if item else ""
+
+  def icon(self):
+    """The pixels of the menu bar icon: a BMP holds no date."""
+    item = self.vm.wait_element(BUNDLE, "AXMenuBarItem", "")
+    area = ",".join(str(item[side]) for side in "xywh")
+    return self.vm.run(f"screencapture -x -t bmp -R {area} /tmp/icon.bmp && cat /tmp/icon.bmp", timeout=30).stdout
 
   def wait_status(self, expected, seconds=20):
     self.vm.wait_for(f"menu bar icon says {expected}", lambda: self.status() == expected, seconds)
@@ -130,6 +139,9 @@ class EcoPub:
   def checkbox(self, name):
     self.tab("Devices" if name.startswith("Show ") else "General")
     return self.vm.wait_element(BUNDLE, "AXCheckBox", name)["value"] == "1"
+
+  def start_at_login(self):
+    self.set_checkbox("Launch at Login", True)
 
   def set_checkbox(self, name, on):
     self.settings()
@@ -298,19 +310,21 @@ def check_charge_limit(vm, app):
   title = next((item["title"] for item in app.items() if item.get("title", "").startswith("AC charging limit")), None)
   expect(title, "no charging limit under the DELTA 2")
   target = 600 if "400" in title else 400
+  # From here to the end of the check the app may send only the one command.
+  before = len(app.requests())
   vm.press(BUNDLE, "AXMenuItem", title)
   is_open = lambda: any(item.get("title") == f"{target} W" and item["w"] > 0 for item in app.items())
   vm.wait_for("the submenu opens", is_open)
-  before = len(app.requests())
+  since_open = len(app.requests())
   # The reading of every 60 seconds once closed it.
   vm.wait_for("a reading while the submenu is open", lambda: any(
-    item["path"].endswith("/quota/all") and item["parameters"].get("sn") == STATION for item in app.requests()[before:]), 75)
+    item["path"].endswith("/quota/all") and item["parameters"].get("sn") == STATION for item in app.requests()[since_open:]), 75)
   time.sleep(3)
   expect(is_open(), "the reading closed the submenu")
-  before = len(app.requests())
   choices = [item["title"] for item in app.items() if re.fullmatch(r"\d+ W", item.get("title", ""))]
   expect(choices == [f"{watts} W" for watts in range(200, 1201, 200)], f"choices: {choices}")
   vm.screenshot("charge-limit")
+  expect(not any(item["method"] == "PUT" for item in app.requests()[before:]), "a command before a limit was chosen")
   vm.press(BUNDLE, "AXMenuItem", f"{target} W")
   # The new value appears only after the device has been read again. When the reading of every 60 seconds comes
   # before the one that confirms the command, the row shows the value but still waits.
@@ -324,7 +338,7 @@ def check_charge_limit(vm, app):
                      "params": {"chgWatts": target, "chgPauseFlag": 255}}, f"command: {command}")
   expect(any(item["path"].endswith("/quota/all") and item["parameters"].get("sn") == STATION for item in after[sent[0] + 1:]),
          "the device was not read after the command")
-  return f"{title} -> {target} W, one command, confirmed by a reading"
+  return f"{title} -> {target} W, one command, confirmed by a reading, and the submenu stays open during a reading"
 
 
 def check_hidden(vm, app):
@@ -385,15 +399,22 @@ def check_percentage(vm, app):
   name = "Battery percentage in the menu bar"
   before = app.status()
   expect("73%" in before, f"icon: {before}")
+  shown = app.icon()
+  time.sleep(1)
+  expect(shown and app.icon() == shown, "the icon changes by itself, its pixels prove nothing")
   app.set_checkbox(name, False)
   app.close_settings()
   stored = vm.run(f"defaults read {BUNDLE} showsPercentage").text.strip()
   expect(app.status() == before, f"icon: {app.status()}")
+  time.sleep(1)
+  changed = app.icon() != shown
   vm.screenshot("no-percentage")
   app.set_checkbox(name, True)
   app.close_settings()
   expect(stored == "0", f"stored: {stored}")
-  return "off and on again, the choice is stored and the icon still names the charge"
+  expect(changed, "the icon looks the same without the percentage")
+  vm.wait_for("the icon looks as before", lambda: app.icon() == shown)
+  return "the icon changes, still names the charge to VoiceOver, and looks as before when it is on again"
 
 
 def check_server_error(vm, app):
@@ -467,7 +488,7 @@ def check_files(vm):
 
 
 def check_restart(vm, app):
-  app.set_checkbox("Launch at Login", True)
+  start_at_login(vm, app)
   app.close_settings()
   before = len(app.requests())
   vm.reboot()
@@ -524,7 +545,7 @@ def start_server(vm):
 $o req -x509 -newkey rsa:2048 -nodes -days 30 -keyout ca.key -out ca.pem -subj '/CN=EcoPub VM Test CA' \\
   -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign &&
 $o req -newkey rsa:2048 -nodes -keyout server.key -out server.csr -subj /CN={SERVER} &&
-printf 'subjectAltName=DNS:{SERVER}\\nextendedKeyUsage=serverAuth\\nbasicConstraints=CA:FALSE\\n' > server.ext &&
+printf 'subjectAltName=DNS:{SERVER},DNS:{GLOBAL_SERVER}\\nextendedKeyUsage=serverAuth\\nbasicConstraints=CA:FALSE\\n' > server.ext &&
 $o x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 30 -extfile server.ext -out server.pem""")
   try:
     vm.run(f"sudo -n security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain {GUEST_DIR}/ca.pem", timeout=30)
@@ -534,7 +555,7 @@ $o x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 30 -e
   daemon = vm.write("daemon.plist", plistlib.dumps(
     {"Label": "vm-test.fake-ecoflow", "ProgramArguments": arguments, "RunAtLoad": True, "KeepAlive": True}).decode())
   target = "/Library/LaunchDaemons/vm-test.fake-ecoflow.plist"
-  vm.run(f"echo '127.0.0.1 {SERVER}' | sudo -n tee -a /etc/hosts >/dev/null && sudo -n dscacheutil -flushcache && "
+  vm.run(f"echo '127.0.0.1 {SERVER} {GLOBAL_SERVER}' | sudo -n tee -a /etc/hosts >/dev/null && sudo -n dscacheutil -flushcache && "
          f"sudo -n install -o root -g wheel -m 644 {daemon} {target} && sudo -n launchctl bootstrap system {target}")
   vm.wait_for("the made-up server answers", lambda: "signature is wrong" in vm.run(
     f"curl -s https://{SERVER}/iot-open/sign/device/list", check=False).text)
@@ -544,7 +565,8 @@ $o x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 30 -e
 def upgrade(vm, app, archive, version):
   """The real brew upgrade: only the version, the sum and the address of the cask point at the candidate."""
   path = vm.put(archive, f"EcoPub-v{version}.zip")
-  expect(app.info()["CFBundleShortVersionString"] != version, f"the candidate has the released version {version}")
+  if app.info()["CFBundleShortVersionString"] == version:
+    raise Skipped(f"the candidate has the released version {version}, brew would not update to it")
   cask = vm.run("echo $(brew --repository ihororlovskyi/tap)/Casks/eco-pub.rb").text
   text = vm.run(f"cat {cask}").stdout.decode()
   digest = vm.run(f"shasum -a 256 {path}").text.split()[0]
@@ -563,6 +585,18 @@ def upgrade(vm, app, archive, version):
     brew.kill()
   expect(brew.returncode == 0, "brew upgrade: " + output[-1500:])
   return "brew upgrade" + (", which waits at the Gatekeeper warning until the user closes it" if running else "")
+
+
+def place(vm, app, archive, updated):
+  """The candidate is there, whether or not brew sees a newer version in it. Its functions are tested either way."""
+  if updated:
+    return "by the update, for which brew checked the sum of the archive"
+  vm.run("pkill -x efbr", check=False)
+  vm.wait_for("the app quits", lambda: not app.running())
+  path = vm.put(archive, "candidate.zip")
+  # The mark of a download, which brew sets too: Gatekeeper has to ask at the first open.
+  vm.run(f"rm -rf {APP} && ditto -x -k {path} /Applications && xattr -w com.apple.quarantine '0081;00000000;Homebrew Cask;' {APP}")
+  return "straight from its archive, without brew"
 
 
 def check_kept(vm, before):
@@ -668,8 +702,7 @@ def build_candidate(candidate, source, work):
     if result.returncode:
       raise Refused("bundle.sh --release: " + result.stderr.decode()[-2000:])
     archive = next((clone / "build/release").glob("EcoPub-v*.zip"))
-  subprocess.run(["ditto", "-x", "-k", str(archive), str(work / "unpacked")], check=True)
-  info = plistlib.loads((work / "unpacked/EcoPub.app/Contents/Info.plist").read_bytes())
+  info = extract(archive, work)
   version = info["CFBundleShortVersionString"]
   if git(source, "tag", "--list", version, "v" + version):
     raise Refused(f"{version} is already released. A candidate needs a new heading in CHANGELOG.md.")
@@ -708,29 +741,33 @@ def run(args, output, work):
     if report.result("stable-restart") == "passed":
       before = plistlib.loads(vm.run(f"defaults export {BUNDLE} -").stdout)
     report.check("candidate-update", "candidate: update with Homebrew", lambda: upgrade(vm, app, archive, version), ["stable-install"])
+    report.check("candidate-install", "candidate: installed", lambda: place(
+      vm, app, archive, report.result("candidate-update") == "passed"), ["stable-install"])
     report.check("candidate-version", "candidate: version and commit",
-                 lambda: check_version(vm, app, facts, "candidate", commit), ["candidate-update"])
-    report.check("candidate-signature", "candidate: signature", lambda: check_signature(vm), ["candidate-update"])
+                 lambda: check_version(vm, app, facts, "candidate", commit), ["candidate-install"])
+    report.check("candidate-signature", "candidate: signature", lambda: check_signature(vm), ["candidate-install"])
     report.check("candidate-settings", "candidate: settings kept by the update", lambda: check_kept(vm, before),
                  ["candidate-update", "stable-restart"])
-    report.check("candidate-open", "candidate: first open through Finder", lambda: open_past_gatekeeper(vm, app), ["candidate-update"])
+    report.check("candidate-open", "candidate: first open through Finder", lambda: open_past_gatekeeper(vm, app), ["candidate-install"])
     report.check("candidate-keychain", "candidate: Keychain after the update",
                  lambda: check_keychain_after_update(vm, app, facts), ["candidate-open", "stable-keys"])
     report.check("candidate-samples", "candidate: sample devices without keys", lambda: check_sample_devices(vm, app),
                  ["candidate-keychain"])
-    common_checks(report, vm, app, "candidate", "This version is newer than the latest release.", "candidate-open")
-    report.check("uninstall", "candidate: uninstall with Homebrew", lambda: uninstall(vm, app), ["candidate-update"])
+    newer = facts.get("stable version") != "v" + version
+    common_checks(report, vm, app, "candidate", "This version is newer than the latest release." if newer else
+                  "EcoPub is up to date.", "candidate-open")
+    report.check("uninstall", "candidate: uninstall with Homebrew", lambda: uninstall(vm, app), ["candidate-install"])
     report.check("installer", "candidate: install.sh from a clone",
                  lambda: check_installer(vm, app, source, commit, version, work), ["uninstall"])
     (output / "requests.log").write_text("".join(json.dumps(item) + "\n" for item in app.requests()))
   finally:
     report.vm = None
-    vm.destroy()
+    vm.tidy()
   for name, (title, reason) in LIMITS.items():
     report.check(name, title, lambda: skip(reason))
   facts["finished"] = time.strftime("%Y-%m-%d %H:%M:%S %z")
   facts["template unchanged"] = fingerprint(args.template) == original
-  facts["test clone deleted"] = vm.name not in machines()
+  facts["test clone deleted"] = not vm.created
   report.save()
   counts = report.counts()
   print(", ".join(f"{count} {name}" for name, count in counts.items()) + f"\n{output}/report.md")
@@ -761,7 +798,7 @@ def main():
     return 2
   finally:
     shutil.rmtree(work, ignore_errors=True)
-    (output / ".ui").unlink(missing_ok=True)
+    shutil.rmtree(output / ".tools", ignore_errors=True)
 
 
 if __name__ == "__main__":
