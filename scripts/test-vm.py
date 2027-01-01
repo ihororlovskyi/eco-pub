@@ -310,16 +310,17 @@ def check_charge_limit(vm, app):
   title = next((item["title"] for item in app.items() if item.get("title", "").startswith("AC charging limit")), None)
   expect(title, "no charging limit under the DELTA 2")
   target = 600 if "400" in title else 400
+  # From here to the end of the check the app may send only the one command.
+  before = len(app.requests())
   vm.press(BUNDLE, "AXMenuItem", title)
   is_open = lambda: any(item.get("title") == f"{target} W" and item["w"] > 0 for item in app.items())
   vm.wait_for("the submenu opens", is_open)
-  before = len(app.requests())
+  since_open = len(app.requests())
   # The reading of every 60 seconds once closed it.
   vm.wait_for("a reading while the submenu is open", lambda: any(
-    item["path"].endswith("/quota/all") and item["parameters"].get("sn") == STATION for item in app.requests()[before:]), 75)
+    item["path"].endswith("/quota/all") and item["parameters"].get("sn") == STATION for item in app.requests()[since_open:]), 75)
   time.sleep(3)
   expect(is_open(), "the reading closed the submenu")
-  before = len(app.requests())
   choices = [item["title"] for item in app.items() if re.fullmatch(r"\d+ W", item.get("title", ""))]
   expect(choices == [f"{watts} W" for watts in range(200, 1201, 200)], f"choices: {choices}")
   vm.screenshot("charge-limit")
