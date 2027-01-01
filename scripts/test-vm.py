@@ -298,10 +298,10 @@ def check_charge_limit(vm, app):
   title = next((item["title"] for item in app.items() if item.get("title", "").startswith("AC charging limit")), None)
   expect(title, "no charging limit under the DELTA 2")
   target = 600 if "400" in title else 400
-  before = len(app.requests())
   vm.press(BUNDLE, "AXMenuItem", title)
   is_open = lambda: any(item.get("title") == f"{target} W" and item["w"] > 0 for item in app.items())
   vm.wait_for("the submenu opens", is_open)
+  before = len(app.requests())
   # The reading of every 60 seconds once closed it.
   vm.wait_for("a reading while the submenu is open", lambda: any(
     item["path"].endswith("/quota/all") and item["parameters"].get("sn") == STATION for item in app.requests()[before:]), 75)
