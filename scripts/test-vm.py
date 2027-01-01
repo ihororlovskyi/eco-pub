@@ -310,17 +310,16 @@ def check_charge_limit(vm, app):
   title = next((item["title"] for item in app.items() if item.get("title", "").startswith("AC charging limit")), None)
   expect(title, "no charging limit under the DELTA 2")
   target = 600 if "400" in title else 400
-  before = len(app.requests())
-  opened = lambda: any(item.get("title") == f"{target} W" and item["w"] > 0 for item in app.items())
   vm.press(BUNDLE, "AXMenuItem", title)
-  try:
-    vm.wait_for("the submenu opens", opened, 10)
-    again = ""
-  except Failed:
-    # A press right when a reading arrives selects the row only.
-    vm.press(BUNDLE, "AXMenuItem", title)
-    vm.wait_for("the submenu opens", opened, 10)
-    again = ", the submenu opened with the second press"
+  is_open = lambda: any(item.get("title") == f"{target} W" and item["w"] > 0 for item in app.items())
+  vm.wait_for("the submenu opens", is_open)
+  before = len(app.requests())
+  # The reading of every 60 seconds once closed it.
+  vm.wait_for("a reading while the submenu is open", lambda: any(
+    item["path"].endswith("/quota/all") and item["parameters"].get("sn") == STATION for item in app.requests()[before:]), 75)
+  time.sleep(3)
+  expect(is_open(), "the reading closed the submenu")
+  before = len(app.requests())
   choices = [item["title"] for item in app.items() if re.fullmatch(r"\d+ W", item.get("title", ""))]
   expect(choices == [f"{watts} W" for watts in range(200, 1201, 200)], f"choices: {choices}")
   vm.screenshot("charge-limit")
@@ -337,7 +336,7 @@ def check_charge_limit(vm, app):
                      "params": {"chgWatts": target, "chgPauseFlag": 255}}, f"command: {command}")
   expect(any(item["path"].endswith("/quota/all") and item["parameters"].get("sn") == STATION for item in after[sent[0] + 1:]),
          "the device was not read after the command")
-  return f"{title} -> {target} W, one command, confirmed by a reading" + again
+  return f"{title} -> {target} W, one command, confirmed by a reading, and the submenu stays open during a reading"
 
 
 def check_hidden(vm, app):

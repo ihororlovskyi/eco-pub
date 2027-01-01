@@ -3,6 +3,7 @@ import EcoFlowKit
 
 /// The status item menu: About, the devices, Settings and Check for Updates, Quit.
 @MainActor
+@Observable
 final class StatusMenu: NSObject, NSMenuDelegate {
   struct Actions {
     var about: () -> Void = {}
@@ -13,8 +14,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
   let menu = NSMenu()
   let versionLabel = MenuVersionLabel(labelWithString: "")
-  private(set) var aboutItem = NSMenuItem()
-  private var isOpen = false
+  @ObservationIgnored private(set) var aboutItem = NSMenuItem()
+  @ObservationIgnored private var isOpen = false
+  /// Observed like the model, so closing the submenu makes the menu again with the latest readings.
+  private var openSubmenu: NSMenu?
   private let model: AppModel
   private let versionTag: String?
   private let actions: Actions
@@ -34,6 +37,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
   }
 
   func rebuild() {
+    // New items would close the submenu under the pointer.
+    guard openSubmenu == nil else { return }
     menu.removeAllItems()
     aboutItem = makeAboutItem()
     menu.addItem(aboutItem)
@@ -104,17 +109,24 @@ final class StatusMenu: NSObject, NSMenuDelegate {
   }
 
   func menuNeedsUpdate(_ menu: NSMenu) {
-    guard !isOpen else { return }
+    guard menu === self.menu, !isOpen else { return }
     // A row stretched by the last open menu would widen the next one.
     for case let row as MenuRowView in menu.items.map(\.view) { row.setFrameSize(row.askedSize) }
   }
 
   func menuWillOpen(_ menu: NSMenu) {
+    guard menu === self.menu else {
+      openSubmenu = menu
+      return
+    }
     isOpen = true
     placeVersionAfterLayout()
   }
 
   func menuDidClose(_ menu: NSMenu) {
+    // Another submenu can open before this one has closed.
+    if openSubmenu != nil, menu === openSubmenu || menu === self.menu { openSubmenu = nil }
+    guard menu === self.menu else { return }
     isOpen = false
     versionLabel.removeFromSuperview()
   }
@@ -286,6 +298,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     let pending = model.pendingChargeLimit(device)
     let submenu = NSMenu()
     submenu.autoenablesItems = false
+    submenu.delegate = self
     let isEnabled = device.online && !model.refreshFailed && pending == nil
     // A limit set in the EcoFlow app can lie between the steps.
     for watts in Set(stride(from: 200, through: 1200, by: 200)).union([limit]).sorted() {

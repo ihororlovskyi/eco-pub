@@ -300,6 +300,42 @@ import Testing
     #expect(model.devices.first { $0.sn == device.sn }?.chargeLimit == 1200 && model.refreshFailed)
   }
 
+  /// Follows the model as the app delegate does.
+  private func follow(_ status: StatusMenu) {
+    withObservationTracking { status.rebuild() } onChange: { Task { @MainActor in follow(status) } }
+  }
+
+  /// A reading of every 60 s must not close the submenu under the pointer.
+  @Test func openSubmenuWaitsWithTheNextReading() async throws {
+    _ = NSApplication.shared
+    let api = MockAPI()
+    await api.addStation(64)
+    let model = account(api)
+    await model.refresh()
+    let status = StatusMenu(model: model, versionTag: nil)
+    func title() -> String? { status.menu.items.first { $0.hasSubmenu }?.title }
+    follow(status)
+    status.menuWillOpen(status.menu)
+    let parent = try #require(status.menu.items.first { $0.hasSubmenu }), submenu = try #require(parent.submenu)
+    submenu.delegate?.menuWillOpen?(submenu)
+    try await api.setChargeLimit(sn: "R331MOCK0", watts: 400)
+    await model.refresh()
+    try await Task.sleep(for: .milliseconds(100))
+    status.menuDidClose(NSMenu())
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(status.menu.items.contains { $0 === parent })
+    submenu.delegate?.menuDidClose?(submenu)
+    #expect(await eventually { title() == "AC charging limit: 400 W" })
+    // The menu itself is still open and follows every change again.
+    try await api.setChargeLimit(sn: "R331MOCK0", watts: 600)
+    await model.refresh()
+    #expect(await eventually { title() == "AC charging limit: 600 W" })
+    await api.fail(.http(500))
+    await model.refresh()
+    #expect(await eventually { status.menu.items.first { $0.hasSubmenu }?.isEnabled == false })
+    status.menuDidClose(status.menu)
+  }
+
   @Test func submenuSaysThatTheLimitIsBeingSet() async throws {
     let api = MockAPI()
     await api.addStation(50)
