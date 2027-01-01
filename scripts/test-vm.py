@@ -324,6 +324,7 @@ def check_charge_limit(vm, app):
   choices = [item["title"] for item in app.items() if re.fullmatch(r"\d+ W", item.get("title", ""))]
   expect(choices == [f"{watts} W" for watts in range(200, 1201, 200)], f"choices: {choices}")
   vm.screenshot("charge-limit")
+  expect(not any(item["method"] == "PUT" for item in app.requests()[before:]), "a command before a limit was chosen")
   vm.press(BUNDLE, "AXMenuItem", f"{target} W")
   # The new value appears only after the device has been read again. When the reading of every 60 seconds comes
   # before the one that confirms the command, the row shows the value but still waits.
