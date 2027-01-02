@@ -59,7 +59,7 @@ import Testing
     }
 
     // The picture of the README, without the candidate suffix.
-    let readme = StatusMenu(model: demo, versionTag: "v0.0.2")
+    let readme = StatusMenu(model: demo, versionTag: "v0.0.3")
     readme.rebuild()
     try SnapshotRenderer.png(of: SnapshotRenderer.preview(of: readme), appearance: .aqua, scale: 2)
       .write(to: directory.appendingPathComponent("readme-menu@2x.png"))

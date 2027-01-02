@@ -9,13 +9,21 @@ public protocol EcoFlowAPI: Sendable {
   func setOutlet(sn: String, kind: DeviceKind, outlet: OutletID, on: Bool) async throws
   /// Sets the AC charging limit of a DELTA 2.
   func setChargeLimit(sn: String, watts: Int) async throws
+  /// What the devices sent on their own lately, by serial number. It never waits for them.
+  func reports(of serials: [String]) async -> [String: [String: JSONValue]]
+  /// Ends every connection. The next reading opens a new one.
+  func stop() async
 }
 
 extension EcoFlowAPI {
+  public func reports(of serials: [String]) async -> [String: [String: JSONValue]] { [:] }
+  public func stop() async {}
+
   /// Device list plus one `quota/all` per online device and the main device of every online
   /// STREAM battery. Cancelling the task stops it before the next call and throws.
   public func snapshots() async throws -> [DeviceSnapshot] {
     let list = try await devices()
+    let reports = await reports(of: list.map(\.sn).filter(DeviceKind.isStreamBattery(sn:)))
     var result: [DeviceSnapshot] = []
     var systems: [String: StreamSystem] = [:]
     for device in list {
@@ -32,7 +40,7 @@ extension EcoFlowAPI {
         }
       }
       // Without an answer there is no relay state, so there is nothing to show or switch.
-      var snapshot = QuotaParser.snapshot(device: device, quotas: quotas)
+      var snapshot = QuotaParser.snapshot(device: device, quotas: quotas, reports: device.online ? reports[device.sn] ?? [:] : [:])
       snapshot.readFailed = readFailed
       snapshot.isUnsupported = isUnsupported
       if !quotas.isEmpty { systems[device.sn] = QuotaParser.system(sn: device.sn, quotas: quotas) }
@@ -92,13 +100,16 @@ public struct OpenAPIClient: EcoFlowAPI {
   public let credentials: Credentials
   let transport: HTTPTransport
   let clock: @Sendable () -> (nonce: String, timestamp: String)
+  let feed: DeviceFeed?
 
   public init(
     credentials: Credentials,
+    feed: DeviceFeed? = nil,
     transport: HTTPTransport = URLSessionTransport(),
     clock: @escaping @Sendable () -> (nonce: String, timestamp: String) = OpenAPIClient.liveClock
   ) {
     self.credentials = credentials
+    self.feed = feed
     self.transport = transport
     self.clock = clock
   }
@@ -150,6 +161,21 @@ public struct OpenAPIClient: EcoFlowAPI {
   public func setChargeLimit(sn: String, watts: Int) async throws {
     let body = try CommandBuilder.setChargeLimit(sn: sn, watts: watts)
     _ = try await call(method: "PUT", path: "/iot-open/sign/device/quota", body: body)
+  }
+
+  public func reports(of serials: [String]) async -> [String: [String: JSONValue]] {
+    await feed?.reports(of: serials, login: certification) ?? [:]
+  }
+
+  public func stop() async { await feed?.stop() }
+
+  /// The address and the password of the MQTT server for this account.
+  @Sendable func certification() async throws -> DeviceFeed.Login {
+    let data = try await call(method: "GET", path: "/iot-open/sign/certification")
+    guard let host = data?["url"]?.string, let port = data?["port"]?.double.flatMap(UInt16.init(exactly:)),
+          let account = data?["certificateAccount"]?.string, let password = data?["certificatePassword"]?.string
+    else { throw EcoFlowError.malformedResponse }
+    return DeviceFeed.Login(host: host, port: port, account: account, password: password)
   }
 
   /// Builds the signed request; public so tests can check it without a network.

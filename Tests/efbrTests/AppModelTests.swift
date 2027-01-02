@@ -61,7 +61,7 @@ import Testing
     await model.refresh()
     #expect(model.menuBarLevel == shown)
     #expect(model.devices.filter(\.kind.isStreamBattery).map(\.batteryPercent) == [charge, charge, charge])
-    #expect(model.devices.allSatisfy { StatusMenu.reading(for: $0).isEmpty })
+    #expect(model.devices.allSatisfy { !StatusMenu.reading(for: $0).contains("%") })
   }
 
   @Test func systemWithoutAReadableMainDeviceHasNoLevel() async {
@@ -87,14 +87,15 @@ import Testing
   }
 
   @Test func batteryClosedToTheAPIDoesNotHideTheLevel() async throws {
-    let api = MockAPI()
-    await api.refuse("BK11MOCK1")
-    let model = account(api)
-    await model.refresh()
-    #expect(model.menuBarLevel == 76)
-    let closed = try #require(model.devices.first { $0.sn == "BK11MOCK1" })
-    #expect(StatusMenu.problem(of: closed) == "not available in API")
-    #expect(StatusMenu.reading(for: closed).isEmpty)
+    try await withDefaults("closed-level") { defaults in
+      let api = MockAPI()
+      await api.refuse("BK11MOCK1")
+      let model = account(api, defaults: defaults)
+      await model.refresh()
+      #expect(model.menuBarLevel == 76)
+      let closed = try #require(model.devices.first { $0.sn == "BK11MOCK1" })
+      #expect(closed.isClosed && !model.visibleDevices.contains { $0.sn == closed.sn })
+    }
   }
 
   @Test func microinverterDoesNotHideTheLevel() async throws {

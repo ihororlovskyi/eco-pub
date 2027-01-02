@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.0.3] - 2027-01-02
+
+### Added
+
+1. The charge of every STREAM battery, the power that enters it and the power it gives, each in the row of
+   the battery.
+2. Drag the devices in **Settings…** -> **Devices** to change their order in the menu.
+3. A message when STREAM devices lose power from the wall, with their number and names.
+4. A message when a battery goes down to 10%, for every device with a battery that the API opens.
+
+### Changed
+
+1. The battery of a charging device has a bolt inside, as in macOS.
+2. A device that EcoFlow does not open to the API is no longer in the menu. **Settings…** -> **Devices** lists
+   it with the reason.
+
+### Removed
+
+1. The row of the whole STREAM system. Its charge stays in the menu bar.
+
 ## [0.0.2] - 2026-12-31
 
 ### Added

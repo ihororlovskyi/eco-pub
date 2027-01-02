@@ -79,9 +79,9 @@ Always Allow in the Keychain question after an update needs a person. `functiona
 `fake-ecoflow.py` answers inside the VM under the names `api-e.ecoflow.com` and `api.ecoflow.com`, with a certificate that only this VM
 trusts. So the released app runs unchanged, with its own signing, Keychain and network code, and nothing reaches
 EcoFlow. The keys, devices and serial numbers are made up. The server checks every signature and records every
-command. It shows that EcoPub sends what the documentation says, not that a real device obeys.
+command. On port 8883 it is also the MQTT server that sends what each STREAM battery reports. It shows that EcoPub sends what the documentation says, not that a real device obeys.
 
-`run` needs no answers of EcoFlow, so there its addresses lead nowhere. No request of a test leaves the VM for EcoFlow.
+`open` has the same account. `run` needs no answers of EcoFlow, so there its addresses lead nowhere. No request of a test leaves the VM for EcoFlow.
 
 ## The Keychain without a password
 
@@ -101,8 +101,8 @@ the same kind of archive as a user. To test the very archive you are going to pu
 
 ## What this does not test
 
-Items 1-4 are in every report as skipped checks with the names `vm-…`. Three of them are functions of the app, the global server,
-Allow in the Keychain question and Run in Terminal, so `functional` is at best `INCOMPLETE`. `scripts/test-vm.py` started alone leaves all of them out of its
+Items 1-5 are in every report as skipped checks with the names `vm-…`. Four of them are functions of the app, the global server,
+Allow in the Keychain question, Run in Terminal and the messages, so `functional` is at best `INCOMPLETE`. `scripts/test-vm.py` started alone leaves all of them out of its
 exit code.
 
 1. Real devices, the real EcoFlow server and its limits.
@@ -110,9 +110,17 @@ exit code.
 3. Allow in the Keychain question, and candidates signed with the certificate (`bundle.sh --rc N`), which keep the
    keys after an update.
 4. Run in Terminal in the update window: the released version is never older than the latest release here.
-5. Smart plugs with a switch are only in the sample devices.
-6. Other macOS versions, dark and light menu bars side by side, several displays, sleep.
-7. SIP is off in the images of Cirrus Labs.
+5. The messages about wall power and a low battery: macOS asks a person whether EcoPub may send them. `open` shows them:
+   choose Allow in the question of macOS, wait until VM Ultra has its own charge of 76% in the menu (the second reading
+   brings it, a minute after the first), then write this in Terminal of the VM. Both messages come with the next reading.
+   Written too early it brings none, because only a change is news: delete the file, wait for 76% and write it again.
+
+   ```sh
+   echo '{"BK11VMTEST000001": {"gridConnectionSta": "PANEL_GRID_NOT_ONLINE", "gridConnectionPower": 0, "soc": 10}}' > /Users/Shared/vm-test/requests.log.changes
+   ```
+6. Smart plugs with a switch are only in the sample devices.
+7. Other macOS versions, dark and light menu bars side by side, several displays, sleep.
+8. SIP is off in the images of Cirrus Labs.
 
 Check 1 and 3 on a real Mac before a release.
 

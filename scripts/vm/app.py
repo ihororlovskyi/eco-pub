@@ -1,9 +1,12 @@
 """What the tests have to know about EcoPub: its names, its VM, and how it shows that macOS lets it read its keys."""
 import json
+from pathlib import Path
+import plistlib
+import subprocess
 import time
 
 from auth import AGENT, allowed_item, deny_keychain
-from tartvm import Failed, Skipped, VM
+from tartvm import GUEST_DIR, Failed, Skipped, VM
 
 
 class App:
@@ -13,7 +16,7 @@ class App:
   image = "ghcr.io/cirruslabs/macos-sonoma-base@sha256:e2ebdfc4d354b336fe00d729c11a8136a019b8046f41cc183a2fe51b85d18f49"
   # The VM that `open` shows to a person.
   window_vm = VM
-  # Addresses that must lead nowhere in the VM: the made-up keys must not reach EcoFlow.
+  # Both addresses the app knows. They lead into the VM, so that nothing reaches EcoFlow.
   hosts = ("api-e.ecoflow.com", "api.ecoflow.com")
   # What a user needs from the app, and the checks of scripts/test-vm.py that prove it. No check: not tested.
   functions = {
@@ -23,6 +26,7 @@ class App:
     "outlet off and on": ("candidate-outlet",),
     "charging limit of a DELTA 2": ("candidate-limit",),
     "device left out of the menu": ("candidate-hidden",),
+    "order of the devices": ("candidate-order",),
     "tabs and keyboard of Settings": ("candidate-tabs",),
     "percentage left out of the icon": ("candidate-percentage",),
     "server error": ("candidate-error",),
@@ -32,6 +36,7 @@ class App:
     "state after a restart": ("candidate-restart",),
     "Always Allow in the Keychain question after an update": ("vm-keychain-allow",),
     "Run in Terminal for an update": ("vm-terminal",),
+    "messages about wall power and a low battery": ("vm-notifications",),
     "the global server": ("vm-global-server",),
     "a smart plug of the account": (),
   }
@@ -39,6 +44,8 @@ class App:
   apart = ("the real EcoFlow server and real devices",)
   PERMISSIONS = ()
   ACCESS, SECRET = "vm-access-key", "vm-secret-key"
+  # What the app asked the made-up server for.
+  REQUESTS = f"{GUEST_DIR}/requests.log"
   # As the app stores them: account and value of its Keychain item.
   ACCOUNT, STORED = "open-api", json.dumps({"accessKey": ACCESS, "secretKey": SECRET, "region": "europe"})
   UNREADABLE = "Couldn’t read the keys from Keychain. Showing sample devices."
@@ -46,6 +53,31 @@ class App:
   def __init__(self, vm):
     self.vm = vm
     self.path = f"/Applications/{self.name}.app"
+
+  def serve(self):
+    """A made-up EcoFlow server inside the guest, under the names of the real one."""
+    vm, server = self.vm, self.hosts[0]
+    script = vm.put(Path(__file__).resolve().parent / "fake-ecoflow.py", "fake-ecoflow.py")
+    names = ",".join("DNS:" + host for host in self.hosts)
+    vm.run(f"""cd {GUEST_DIR} && umask 077 && o=/usr/bin/openssl &&
+$o req -x509 -newkey rsa:2048 -nodes -days 30 -keyout ca.key -out ca.pem -subj '/CN=EcoPub VM Test CA' \\
+  -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign &&
+$o req -newkey rsa:2048 -nodes -keyout server.key -out server.csr -subj /CN={server} &&
+printf 'subjectAltName={names}\\nextendedKeyUsage=serverAuth\\nbasicConstraints=CA:FALSE\\n' > server.ext &&
+$o x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 30 -extfile server.ext -out server.pem""")
+    try:
+      vm.run(f"sudo -n security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain {GUEST_DIR}/ca.pem", timeout=30)
+    except (Failed, subprocess.TimeoutExpired):
+      raise Skipped("macOS wants a password to trust the test certificate, and the script never types one")
+    arguments = ["/usr/bin/python3", script, f"{GUEST_DIR}/server.pem", f"{GUEST_DIR}/server.key", self.REQUESTS]
+    daemon = vm.write("daemon.plist", plistlib.dumps(
+      {"Label": "vm-test.fake-ecoflow", "ProgramArguments": arguments, "RunAtLoad": True, "KeepAlive": True}).decode())
+    target = "/Library/LaunchDaemons/vm-test.fake-ecoflow.plist"
+    vm.run(f"echo '127.0.0.1 {' '.join(self.hosts)}' | sudo -n tee -a /etc/hosts >/dev/null && sudo -n dscacheutil -flushcache && "
+           f"sudo -n install -o root -g wheel -m 644 {daemon} {target} && sudo -n launchctl bootstrap system {target}")
+    vm.wait_for("the made-up server answers", lambda: "signature is wrong" in vm.run(
+      f"curl -s https://{server}/iot-open/sign/device/list", check=False).text)
+    return f"{server} is a made-up server in the guest and refuses a wrong signature"
 
   def running(self):
     return self.vm.run(f"pgrep -x '{self.process}'", check=False).returncode == 0

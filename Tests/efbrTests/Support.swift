@@ -70,6 +70,8 @@ actor MockAPI: EcoFlowAPI {
     stations.append(("R331MOCK\(stations.count)", level, product))
   }
 
+  func setStation(_ index: Int, _ level: Double) { stations[index].level = level }
+
   private var power: [String: (grid: Double, load: Double)] = [:]
 
   /// What the main device says about the power of its system.
@@ -108,6 +110,18 @@ actor MockAPI: EcoFlowAPI {
       + stations.map { DeviceListItem(sn: $0.sn, name: "Garage", online: true, productName: $0.product) }
   }
 
+  private var reported: [String: [String: JSONValue]] = [:]
+  private(set) var stops = 0
+
+  /// What a battery sends on its own.
+  func report(_ sn: String, _ values: [String: JSONValue]) { reported[sn, default: [:]].merge(values) { $1 } }
+
+  func reports(of serials: [String]) async -> [String: [String: JSONValue]] { reported.filter { serials.contains($0.key) } }
+
+  func stop() async { stops += 1 }
+
+  func setOnline(_ index: Int, _ isOnline: Bool) { levels[index].1 = isOnline }
+
   /// Every battery is a system of its own unless a main device is set.
   func mainSerial(sn: String) async throws -> String { main ?? sn }
 
@@ -140,6 +154,20 @@ actor MockAPI: EcoFlowAPI {
 }
 
 @MainActor
+final class MockNotifier: Notifier {
+  private(set) var shown: [PowerAlert] = []
+  private(set) var isPrepared = false
+
+  func prepare() { isPrepared = true }
+  func show(_ alert: PowerAlert) { shown.append(alert) }
+
+  func take() -> [PowerAlert] {
+    defer { shown = [] }
+    return shown
+  }
+}
+
+@MainActor
 final class MockLoginItem: LoginItem {
   var isEnabled = false
   var needsApproval = false
@@ -157,8 +185,9 @@ final class MockLoginItem: LoginItem {
 let fakeCredentials = Credentials(accessKey: "fake-access", secretKey: "fake-secret", region: .global)
 
 @MainActor
-func account(_ api: MockAPI, store: MemoryStore = MemoryStore(.found(fakeCredentials)), defaults: UserDefaults = .standard) -> AppModel {
-  AppModel(store: store, startPolling: false, settleDelay: .zero, defaults: defaults, makeClient: { _ in api })
+func account(_ api: MockAPI, store: MemoryStore = MemoryStore(.found(fakeCredentials)), defaults: UserDefaults = .standard,
+             notifier: Notifier? = nil) -> AppModel {
+  AppModel(store: store, startPolling: false, settleDelay: .zero, defaults: defaults, notifier: notifier, makeClient: { _ in api })
 }
 
 /// Empty settings for one test, removed after it.

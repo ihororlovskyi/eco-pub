@@ -59,7 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     NSApp.mainMenu = Self.mainMenu()
     let info = BuildInfo(info: Bundle.main.infoDictionary)
     let icon: NSImage = NSApp.applicationIconImage
-    model = AppModel(store: KeychainStore(), forceDemo: forceDemo)
+    model = AppModel(store: KeychainStore(), forceDemo: forceDemo, notifier: SystemNotifier.make())
     updater = Updater(
       info: info,
       method: {

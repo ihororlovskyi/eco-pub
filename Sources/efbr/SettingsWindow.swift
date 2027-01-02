@@ -3,7 +3,7 @@ import EcoFlowKit
 
 /// Three tabs with grouped sections as in System Settings. Stored keys are never loaded back into the fields.
 @MainActor
-final class SettingsWindow: NSObject, NSTextFieldDelegate, NSToolbarDelegate {
+final class SettingsWindow: NSObject, NSTextFieldDelegate, NSToolbarDelegate, NSTableViewDataSource, NSTableViewDelegate {
   enum Tab: String, CaseIterable {
     case general = "General", api = "API", devices = "Devices"
 
@@ -20,6 +20,7 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate, NSToolbarDelegate {
   private static let fieldWidth: CGFloat = 230
   private static let deviceRowHeight: CGFloat = 28
   private static let deviceListInset: CGFloat = 6
+  static let closedNote = "Not available in the EcoFlow API"
   /// A longer list scrolls; the half row shows that there is more.
   private static let visibleDeviceRows: CGFloat = 8.5
 
@@ -40,7 +41,11 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate, NSToolbarDelegate {
   private(set) lazy var devicesNote = Views.paragraph("", width: Self.width - 28, alignment: .left)
   /// One checkbox for each device; its identifier is the serial number.
   private(set) var deviceBoxes: [NSButton] = []
-  private let deviceList = FlippedStackView()
+  /// Only says that a row is dragged: a serial number never gets to the pasteboard.
+  private static let dragType = NSPasteboard.PasteboardType("com.ihororlovskyi.efbr.device-row")
+  let deviceList = NSTableView()
+  /// The rows can change under the pointer, so their numbers say nothing at the drop.
+  private var draggedDevice: String?
   private let deviceScroll = NSScrollView()
   private lazy var deviceHeight = deviceScroll.heightAnchor.constraint(equalToConstant: 0)
   private var listedDevices: [ListedDevice]?
@@ -48,7 +53,7 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate, NSToolbarDelegate {
   private(set) lazy var window: NSWindow = makeWindow()
 
   private struct ListedDevice: Equatable {
-    let sn: String, name: String
+    let sn: String, name: String, isClosed: Bool
   }
 
   init(model: AppModel, loginItem: LoginItem) {
@@ -87,31 +92,94 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate, NSToolbarDelegate {
   /// takes neither the focus nor the scroll position.
   func showDevices() {
     let devices = model.devices
-    let listed = devices.map { ListedDevice(sn: $0.sn, name: $0.name) }
+    let listed = devices.map { ListedDevice(sn: $0.sn, name: $0.name, isClosed: $0.isClosed) }
     if listed != listedDevices {
+      let wasEmpty = listedDevices?.isEmpty ?? true
       listedDevices = listed
       deviceBoxes = devices.map { device in
         let box = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggleDevice))
         box.identifier = NSUserInterfaceItemIdentifier(device.sn)
         box.setAccessibilityLabel("Show \(device.name)")
+        box.isEnabled = !device.isClosed
+        // Dragging needs a mouse; VoiceOver gets the same as actions.
+        box.setAccessibilityCustomActions([("Move up", -1), ("Move down", 1)].map { name, step in
+          NSAccessibilityCustomAction(name: name) { [weak self] in
+            MainActor.assumeIsolated { self?.shift(sn: device.sn, by: step) ?? false }
+          }
+        })
         return box
       }
-      let rows = zip(devices, deviceBoxes).map { device, box in
-        let name = Views.label(device.name)
-        name.lineBreakMode = .byTruncatingTail
-        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        return row(name, box, height: Self.deviceRowHeight)
-      }
-      deviceList.setViews(rows, in: .top)
-      for row in rows { row.widthAnchor.constraint(equalTo: deviceList.widthAnchor).isActive = true }
-      deviceHeight.constant = min(CGFloat(rows.count), Self.visibleDeviceRows) * Self.deviceRowHeight + Self.deviceListInset
-      deviceScroll.isHidden = rows.isEmpty
-      devicesNote.stringValue = rows.isEmpty
+      deviceList.reloadData()
+      deviceHeight.constant = min(CGFloat(listed.count), Self.visibleDeviceRows) * Self.deviceRowHeight + Self.deviceListInset
+      deviceScroll.isHidden = listed.isEmpty
+      devicesNote.stringValue = listed.isEmpty
         ? "Your devices appear here after EcoPub has read them."
-        : "A device switched off here is left out of the menu and of the charge in the menu bar."
+        : "Drag the devices into the order of the menu. One switched off here is left out of the menu and of "
+          + "the charge in the menu bar."
       if isBuilt { Views.fit(window) }
+      // The inset above the first row counts as scrolled away otherwise.
+      if wasEmpty { deviceList.scroll(NSPoint(x: 0, y: -Self.deviceListInset)) }
     }
-    for (device, box) in zip(devices, deviceBoxes) { box.state = model.isHidden(device) ? .off : .on }
+    for (device, box) in zip(devices, deviceBoxes) {
+      box.state = model.isHidden(device) || device.isClosed ? .off : .on
+    }
+  }
+
+  private func shift(sn: String, by step: Int) -> Bool {
+    guard let row = model.devices.firstIndex(where: { $0.sn == sn }),
+          model.devices.indices.contains(row + step) else { return false }
+    model.move(sn: sn, to: row + step)
+    showDevices()
+    return true
+  }
+
+  func numberOfRows(in tableView: NSTableView) -> Int { listedDevices?.count ?? 0 }
+
+  func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row index: Int) -> NSView? {
+    guard let device = listedDevices?[index] else { return nil }
+    let name = Views.label(device.name)
+    name.lineBreakMode = .byTruncatingTail
+    name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    let handle = Views.icon(NSImage(systemSymbolName: "line.3.horizontal", accessibilityDescription: nil) ?? NSImage(), side: 12)
+    handle.contentTintColor = .tertiaryLabelColor
+    let leading = NSStackView(views: [handle, name])
+    guard device.isClosed else { return row(leading, deviceBoxes[index], height: Self.deviceRowHeight) }
+    name.textColor = .secondaryLabelColor
+    let note = Views.label(Self.closedNote, size: 11, color: .secondaryLabelColor)
+    return row(leading, NSStackView(views: [note, deviceBoxes[index]]), height: Self.deviceRowHeight)
+  }
+
+  func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+    let item = NSPasteboardItem()
+    item.setString("", forType: Self.dragType)
+    return item
+  }
+
+  func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, willBeginAt point: NSPoint,
+                 forRowIndexes rows: IndexSet) {
+    draggedDevice = rows.first.flatMap { listedDevices?[$0].sn }
+  }
+
+  func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
+                 proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {
+    guard info.draggingSource as? NSTableView === tableView else { return [] }
+    // Between two rows, never onto one.
+    if operation == .on { tableView.setDropRow(row, dropOperation: .above) }
+    return .move
+  }
+
+  func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
+                 dropOperation: NSTableView.DropOperation) -> Bool {
+    guard let from = listedDevices?.firstIndex(where: { $0.sn == draggedDevice }) else { return false }
+    return moveDevice(from: from, to: row)
+  }
+
+  /// `gap` is the place between two rows, counted with the dragged one.
+  func moveDevice(from: Int, to gap: Int) -> Bool {
+    guard let listed = listedDevices, listed.indices.contains(from) else { return false }
+    model.move(sn: listed[from].sn, to: gap > from ? gap - 1 : gap)
+    showDevices()
+    return true
   }
 
   @objc private func toggleDevice(_ sender: NSButton) {
@@ -213,20 +281,25 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate, NSToolbarDelegate {
 
   private func makeWindow() -> NSWindow {
     let window = Views.window(title: "EcoPub Settings")
-    deviceList.orientation = .vertical
-    deviceList.spacing = 0
-    deviceList.edgeInsets = NSEdgeInsets(top: Self.deviceListInset, left: 0, bottom: 0, right: 0)
-    deviceList.translatesAutoresizingMaskIntoConstraints = false
+    deviceList.addTableColumn(NSTableColumn(identifier: .init("device")))
+    deviceList.headerView = nil
+    deviceList.style = .plain
+    deviceList.rowHeight = Self.deviceRowHeight
+    deviceList.intercellSpacing = .zero
+    deviceList.backgroundColor = .clear
+    deviceList.selectionHighlightStyle = .none
+    deviceList.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+    deviceList.setAccessibilityLabel("Devices in the menu")
+    deviceList.registerForDraggedTypes([Self.dragType])
+    deviceList.dataSource = self
+    deviceList.delegate = self
+    deviceScroll.automaticallyAdjustsContentInsets = false
+    deviceScroll.contentInsets = NSEdgeInsets(top: Self.deviceListInset, left: 0, bottom: 0, right: 0)
     deviceScroll.drawsBackground = false
     deviceScroll.hasVerticalScroller = true
     deviceScroll.autohidesScrollers = true
     deviceScroll.documentView = deviceList
-    NSLayoutConstraint.activate([
-      deviceHeight,
-      deviceList.topAnchor.constraint(equalTo: deviceScroll.contentView.topAnchor),
-      deviceList.leadingAnchor.constraint(equalTo: deviceScroll.contentView.leadingAnchor),
-      deviceList.widthAnchor.constraint(equalTo: deviceScroll.contentView.widthAnchor),
-    ])
+    deviceHeight.isActive = true
     enabled.target = self
     enabled.action = #selector(toggleEnabled)
     enabled.setAccessibilityLabel("Enabled")
@@ -345,9 +418,4 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate, NSToolbarDelegate {
     card.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
     return group
   }
-}
-
-/// The document of a scroll view that starts at its top.
-private final class FlippedStackView: NSStackView {
-  override var isFlipped: Bool { true }
 }

@@ -108,6 +108,24 @@ func click(_ point: CGPoint, right: Bool) {
   }
 }
 
+/// Slowly enough for a list to start a drag and to open a gap between its rows.
+func drag(from start: CGPoint, to end: CGPoint) {
+  func post(_ type: CGEventType, _ point: CGPoint) {
+    CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+  }
+  post(.mouseMoved, start)
+  pause(0.2)
+  post(.leftMouseDown, start)
+  pause(0.3)
+  for step in 1...20 {
+    let part = CGFloat(step) / 20
+    post(.leftMouseDragged, CGPoint(x: start.x + (end.x - start.x) * part, y: start.y + (end.y - start.y) * part))
+    pause(0.03)
+  }
+  pause(0.3)
+  post(.leftMouseUp, end)
+}
+
 func key(_ code: CGKeyCode, _ modifiers: String) {
   var flags = CGEventFlags()
   for name in modifiers.split(separator: "+") {
@@ -183,6 +201,10 @@ func run(_ arguments: [String]) throws {
       point = CGPoint(x: box.midX, y: box.midY)
     }
     click(point, right: argument(0) == "right-click")
+  case "drag":
+    let numbers = (1...4).compactMap { Double(argument($0)) }
+    guard numbers.count == 4 else { throw Failure(text: "drag needs X Y X Y") }
+    drag(from: CGPoint(x: numbers[0], y: numbers[1]), to: CGPoint(x: numbers[2], y: numbers[3]))
   case "key":
     guard let code = CGKeyCode(argument(1)) else { throw Failure(text: "key needs a virtual key code") }
     key(code, argument(2))
@@ -194,7 +216,7 @@ func run(_ arguments: [String]) throws {
   case "clipboard":
     print(NSPasteboard.general.string(forType: .string) ?? "")
   default:
-    throw Failure(text: "commands: windows, dump APP, press|increment APP ROLE NAME, click|right-click X Y | APP ROLE NAME, key CODE [MODIFIERS], type TEXT, selection APP ROLE NAME, clipboard")
+    throw Failure(text: "commands: windows, dump APP, press|increment APP ROLE NAME, click|right-click X Y | APP ROLE NAME, drag X Y X Y, key CODE [MODIFIERS], type TEXT, selection APP ROLE NAME, clipboard")
   }
 }
 

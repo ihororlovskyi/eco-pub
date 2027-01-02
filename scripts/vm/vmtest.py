@@ -318,6 +318,7 @@ def open_for_person(args, output, work):
     report.vm = vm
     (from_ready if args.profile == "ready" else first_install)(report, vm, app)
     there = "installed" if args.profile == "ready" else "install"
+    report.check("server", "a made-up account to look at", app.serve, [there])
     # The questions of macOS stay open in the window, and they are about the build the person came for.
     build = there
     if archive:

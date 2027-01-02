@@ -22,6 +22,7 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent / "vm"))
+from app import App  # noqa: E402
 from tartvm import GUEST_DIR, Failed, Refused, Report, Skipped, VM, check_host, fingerprint  # noqa: E402
 from vmtest import extract, start_at_login  # noqa: E402
 
@@ -29,8 +30,6 @@ ROOT = Path(__file__).resolve().parent.parent
 APP = "/Applications/EcoPub.app"
 BUNDLE = "com.ihororlovskyi.efbr"
 CASK = "ihororlovskyi/tap/eco-pub"
-# Both addresses the app knows, so that not even a mistake in the choice of the server reaches EcoFlow.
-SERVER, GLOBAL_SERVER = "api-e.ecoflow.com", "api.ecoflow.com"
 GATEKEEPER = "com.apple.coreservices.uiagent"
 KEYCHAIN = "com.apple.SecurityAgent"
 ESCAPE, W = 53, 13
@@ -39,14 +38,16 @@ MACOS = "14"
 LIMITS = {
   "vm-devices": ("real devices and the real EcoFlow server", "the VM gets no real keys, only a made-up account"),
   "vm-keychain-allow": ("Allow in the Keychain question after an update", "it needs a password, and the script never types one"),
+  "vm-notifications": ("messages about wall power and a low battery", "macOS asks a person whether EcoPub may send them"),
   "vm-certificate": ("a candidate signed with the certificate of the owner", "the certificate does not go into a VM or a test"),
   "vm-terminal": ("Run in Terminal for an available update", "the released version is the newest one here"),
   "vm-global-server": ("the global server", "its address leads to the made-up server too, but no check chooses it"),
 }
-REQUESTS = f"{GUEST_DIR}/requests.log"
+REQUESTS = App.REQUESTS
 # The made-up account of vm/fake-ecoflow.py.
 ACCESS, SECRET, CHARGE = "vm-access-key", "vm-secret-key", "EcoPub, lowest battery 73%"
 SERIALS, STATION = "VMTEST0000", "R331VMTEST000003"
+PASSWORD = "vm-mqtt-password"
 CANARY = "vm-test-canary"
 
 
@@ -264,7 +265,18 @@ def check_keys(vm, app):
   app.close_settings()
   app.open_menu()
   texts = app.texts()
-  expect("DEMO" not in texts and {"VM Ultra", "VM Pro", "VM Delta", "not available in API"} <= set(texts), f"menu: {texts}")
+  expect("DEMO" not in texts and {"VM Ultra", "VM Pro", "VM Delta"} <= set(texts), f"menu: {texts}")
+  if app.since((0, 0, 3)):
+    expect("VM Closed" not in texts, "a device closed to the API is in the menu")
+    app.settings()
+    app.tab("Devices")
+    vm.wait_for("the reason in Devices", lambda: any(
+      item.get("value") == "Not available in the EcoFlow API" for item in vm.elements(BUNDLE)))
+    vm.screenshot("closed-device")
+    expect(vm.element(BUNDLE, "AXCheckBox", "Show VM Closed")["enabled"] != "1", "its checkbox can be clicked")
+    app.close_settings()
+  else:
+    expect("not available in API" in texts, f"menu: {texts}")
   return f"keys typed and saved in the Keychain, {len(sent)} signed requests, 73% in the menu bar"
 
 
@@ -274,6 +286,13 @@ def outlet_off(app):
 
 def check_readings(app):
   app.open_menu()
+  if app.since((0, 0, 3)):
+    wanted = {"76% · 620 W in · 118 W out", "68% · 410 W in · 23 W out", "64% · 840 W in · 45 W out"}
+    # The batteries send their charge on their own, and the menu shows it with the next reading.
+    app.vm.wait_for("the charge of every battery", lambda: wanted <= set(app.texts()), 90)
+    expect("STREAM system" not in app.texts(), "the row of the whole system is still there")
+    app.vm.screenshot("own-charge")
+    return ", ".join(sorted(wanted))
   texts = app.texts()
   if app.since((0, 0, 2)):
     wanted = {"STREAM system", "73% · 1030 W in · 141 W out", "620 W in", "410 W in", "64% · 840 W in · 45 W out"}
@@ -349,6 +368,33 @@ def check_hidden(vm, app):
   stored = vm.run(f"defaults read {BUNDLE} hiddenDevices").text
   expect(SERIALS not in stored, "the settings hold a serial number")
   return "VM Delta left the menu, the settings hold no serial number"
+
+
+def order_of(app, *names):
+  app.open_menu()
+  texts = app.texts()
+  app.close_menu()
+  return sorted(names, key=texts.index)
+
+
+def check_order(vm, app):
+  if not app.since((0, 0, 3)):
+    raise Skipped("the order of the devices came with 0.0.3")
+  before = order_of(app, "VM Pro", "VM Ultra")
+  expect(before == ["VM Pro", "VM Ultra"], f"order at first: {before}")
+  app.settings()
+  app.tab("Devices")
+  first, second = (vm.wait_element(BUNDLE, "AXCheckBox", "Show " + name) for name in before)
+  left = vm.wait_element(BUNDLE, "AXWindow", "EcoPub Settings")["x"] + 110
+  vm.ui("drag", left, second["y"] + second["h"] // 2, left, first["y"] - 4)
+  vm.wait_for("the row moves", lambda: vm.element(BUNDLE, "AXCheckBox", "Show VM Ultra")["y"]
+              < vm.element(BUNDLE, "AXCheckBox", "Show VM Pro")["y"])
+  vm.screenshot("dragged")
+  app.close_settings()
+  after = order_of(app, "VM Pro", "VM Ultra")
+  expect(after == ["VM Ultra", "VM Pro"], f"order after the drag: {after}")
+  expect(SERIALS not in vm.run(f"defaults read {BUNDLE} deviceOrder").text, "the settings hold a serial number")
+  return "VM Ultra dragged above VM Pro in Settings, the menu follows, the settings hold no serial number"
 
 
 def check_tabs(vm, app):
@@ -470,7 +516,7 @@ def check_files(vm):
   # Two files that must be found show that the search itself works.
   canaries = vm.run(f'for d in ~/Library/Caches "$(getconf DARWIN_USER_TEMP_DIR)"; do f="${{d%/}}/{CANARY}"; echo {CANARY} > "$f"; echo "$f"; done').text.split("\n")
   # As root, because macOS keeps folders of its services from the user.
-  search = vm.run(f"sudo -n env LC_ALL=C grep -rlaE '{ACCESS}|{SECRET}|{SERIALS}|{CANARY}' \"$HOME/Library\" /private/var/folders "
+  search = vm.run(f"sudo -n env LC_ALL=C grep -rlaE '{ACCESS}|{SECRET}|{PASSWORD}|{SERIALS}|{CANARY}' \"$HOME/Library\" /private/var/folders "
                   f"2>{errors}", check=False, timeout=180)
   found = {re.sub("^/private", "", path) for path in search.stdout.decode().splitlines()}
   expected = {re.sub("^/private", "", path) for path in canaries}
@@ -500,6 +546,9 @@ def check_restart(vm, app):
   login, shown = app.checkbox("Launch at Login"), app.checkbox("Show VM Delta")
   app.close_settings()
   expect(login and not shown, f"Launch at Login {login}, VM Delta shown {shown}")
+  if app.since((0, 0, 3)):
+    order = order_of(app, "VM Pro", "VM Ultra")
+    expect(order == ["VM Ultra", "VM Pro"], f"order after the restart: {order}")
   return "back after a restart with the keys, the hidden device and Launch at Login"
 
 
@@ -514,11 +563,12 @@ def common_checks(report, vm, app, key, update_message, opened):
   check("outlet", "outlet off and on", lambda: check_outlet(vm, app), account)
   check("limit", "charging limit of a DELTA 2", lambda: check_charge_limit(vm, app), account)
   check("hidden", "device left out of the menu", lambda: check_hidden(vm, app), account)
+  check("order", "order of the devices", lambda: check_order(vm, app), account)
   check("tabs", "tabs and keyboard of Settings", lambda: check_tabs(vm, app), account)
   check("percentage", "percentage left out of the icon", lambda: check_percentage(vm, app), account)
   check("error", "server error", lambda: check_server_error(vm, app), account)
   check("enabled", "Enabled switch", lambda: check_enabled(vm, app), account)
-  check("restart", "restart with Launch at Login", lambda: check_restart(vm, app), [*account, f"{key}-hidden"])
+  check("restart", "restart with Launch at Login", lambda: check_restart(vm, app), [*account, f"{key}-hidden"] + ([f"{key}-order"] if key == "candidate" else []))
   check("files", "no secrets in files", lambda: check_files(vm), account)
 
 
@@ -536,30 +586,6 @@ def install_stable(vm):
   vm.run(f"brew tap ihororlovskyi/tap && brew trust --cask {CASK}", timeout=180)
   vm.run(f"brew install --cask {CASK}", timeout=600)
   return "brew tap, trust, install --cask"
-
-
-def start_server(vm):
-  """The name of the EcoFlow server leads to a made-up one inside the guest, so nothing reaches EcoFlow."""
-  script = vm.put(ROOT / "scripts/vm/fake-ecoflow.py", "fake-ecoflow.py")
-  vm.run(f"""cd {GUEST_DIR} && umask 077 && o=/usr/bin/openssl &&
-$o req -x509 -newkey rsa:2048 -nodes -days 30 -keyout ca.key -out ca.pem -subj '/CN=EcoPub VM Test CA' \\
-  -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign &&
-$o req -newkey rsa:2048 -nodes -keyout server.key -out server.csr -subj /CN={SERVER} &&
-printf 'subjectAltName=DNS:{SERVER},DNS:{GLOBAL_SERVER}\\nextendedKeyUsage=serverAuth\\nbasicConstraints=CA:FALSE\\n' > server.ext &&
-$o x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 30 -extfile server.ext -out server.pem""")
-  try:
-    vm.run(f"sudo -n security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain {GUEST_DIR}/ca.pem", timeout=30)
-  except (Failed, subprocess.TimeoutExpired):
-    raise Skipped("macOS wants a password to trust the test certificate, and the script never types one")
-  arguments = ["/usr/bin/python3", script, f"{GUEST_DIR}/server.pem", f"{GUEST_DIR}/server.key", REQUESTS]
-  daemon = vm.write("daemon.plist", plistlib.dumps(
-    {"Label": "vm-test.fake-ecoflow", "ProgramArguments": arguments, "RunAtLoad": True, "KeepAlive": True}).decode())
-  target = "/Library/LaunchDaemons/vm-test.fake-ecoflow.plist"
-  vm.run(f"echo '127.0.0.1 {SERVER} {GLOBAL_SERVER}' | sudo -n tee -a /etc/hosts >/dev/null && sudo -n dscacheutil -flushcache && "
-         f"sudo -n install -o root -g wheel -m 644 {daemon} {target} && sudo -n launchctl bootstrap system {target}")
-  vm.wait_for("the made-up server answers", lambda: "signature is wrong" in vm.run(
-    f"curl -s https://{SERVER}/iot-open/sign/device/list", check=False).text)
-  return f"{SERVER} is a made-up server in the guest and refuses a wrong signature"
 
 
 def upgrade(vm, app, archive, version):
@@ -728,7 +754,7 @@ def run(args, output, work):
     report.vm, report.on_failure = vm, app.evidence
     report.check("guest", "macOS of the VM", lambda: check_guest(vm, facts))
     report.check("candidate-paths", "candidate: no paths of this Mac", lambda: check_paths(archive, work))
-    report.check("server", "made-up EcoFlow server", lambda: start_server(vm))
+    report.check("server", "made-up EcoFlow server", lambda: App(vm).serve())
     report.check("stable-install", "stable: install with Homebrew", lambda: install_stable(vm))
     report.check("stable-version", "stable: version and commit", lambda: check_version(vm, app, facts, "stable"), ["stable-install"])
     report.check("stable-signature", "stable: signature", lambda: check_signature(vm), ["stable-install"])

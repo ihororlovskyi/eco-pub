@@ -155,7 +155,7 @@ import Testing
     let on = Outlet(id: .ac1, isOn: true, watts: 200)
     var device = DeviceSnapshot(sn: "BK11", name: "a", online: true, kind: .streamWithTwoOutlets,
                                 batteryPercent: 51, outlets: [on, Outlet(id: .ac2, isOn: true, watts: 40)])
-    // The charge belongs to the whole system, so the row of one battery does not show it.
+    // The charge of the whole system is not the one of this battery.
     #expect(StatusMenu.reading(for: device).isEmpty)
     #expect(StatusMenu.problem(of: device) == nil)
     var station = DeviceSnapshot(sn: "R331", name: "b", online: true, kind: .powerStation, batteryPercent: 99, outlets: [])
@@ -165,14 +165,16 @@ import Testing
     station.inputWatts = 123
     #expect(StatusMenu.reading(for: station) == "99% · 123 W in · 92 W out")
     station.inputWatts = nil
-    let system = StreamSystem(id: "BK11", batteryPercent: 77, inputWatts: 4279.3, outputWatts: 366)
-    #expect(StatusMenu.reading(for: system) == "77% · 4279 W in · 366 W out")
     device.inputWatts = 2138.4
     #expect(StatusMenu.reading(for: device) == "2138 W in")
+    device.ownPercent = 77.4
+    device.outputWatts = 366
+    #expect(StatusMenu.reading(for: device) == "77% · 2138 W in · 366 W out")
     station.batteryPercent = nil
     #expect(StatusMenu.reading(for: station) == "92 W out" && StatusMenu.problem(of: station) == "no data")
+    // It still has its outlets and its own charge, so it stays in the menu.
     device.isUnsupported = true
-    #expect(StatusMenu.problem(of: device) == "not available in API")
+    #expect(StatusMenu.problem(of: device) == nil && !device.isClosed)
     device.online = false
     #expect(StatusMenu.problem(of: device) == "offline")
   }
@@ -218,6 +220,110 @@ import Testing
     }
   }
 
+  @Test func deviceClosedToTheAPIIsOnlyInSettings() async throws {
+    try await withDefaults("closed") { defaults in
+      let api = MockAPI()
+      let model = account(api, defaults: defaults)
+      await model.refresh()
+      let form = form(model)
+      let texts = { Self.texts(in: form.deviceList) }
+      #expect(names(model).count == 3 && form.deviceBoxes[1].isEnabled && !texts().contains(SettingsWindow.closedNote))
+
+      await api.refuse("BK11MOCK1")
+      await model.refresh()
+      form.showDevices()
+      #expect(names(model) == ["STREAM 0", "STREAM 2"])
+      #expect(form.deviceBoxes.map(\.state) == [.on, .off, .on])
+      #expect(form.deviceBoxes.map(\.isEnabled) == [true, false, true])
+      #expect(texts().filter { $0 == SettingsWindow.closedNote }.count == 1)
+      // The choice of the user is kept for the day EcoFlow opens the device.
+      #expect(!model.isHidden(model.devices[1]))
+    }
+  }
+
+  @Test func closedDeviceStaysOutOfTheMenuWithoutAnAnswer() async throws {
+    try await withDefaults("closed-later") { defaults in
+      let api = MockAPI()
+      await api.refuse("BK11MOCK1")
+      await account(api, defaults: defaults).refresh()
+
+      // Also after a new start of the app.
+      let model = account(api, defaults: defaults)
+      await api.setOnline(1, false)
+      await model.refresh()
+      #expect(names(model) == ["STREAM 0", "STREAM 2"])
+      await api.setOnline(1, true)
+      await api.failQuotas("BK11MOCK1")
+      await model.refresh()
+      #expect(names(model) == ["STREAM 0", "STREAM 2"])
+
+      // EcoFlow has opened it.
+      let opened = account(MockAPI(), defaults: defaults)
+      await opened.refresh()
+      #expect(names(opened).count == 3)
+      #expect(defaults.stringArray(forKey: AppModel.closedKey) == [])
+    }
+  }
+
+  private static func texts(in list: NSTableView) -> [String] {
+    func all(_ view: NSView) -> [String] {
+      (view as? NSTextField).map { [$0.stringValue] } ?? view.subviews.flatMap(all)
+    }
+    return (0..<list.numberOfRows).compactMap { list.view(atColumn: 0, row: $0, makeIfNecessary: true) }.flatMap(all)
+  }
+
+  @Test func onlyAChargingDeviceHasABoltInItsBattery() async throws {
+    let api = MockAPI(levels: [(50, true), (50, true)]), model = account(api)
+    // The system of both batteries charges; the second one discharges.
+    await api.setMain("BK11MOCK0")
+    await api.setPower("BK11MOCK0", grid: 1000, load: 100)
+    await api.report("BK11MOCK0", ["soc": .number(50), "bmsChgDsgState": .number(2)])
+    await api.report("BK11MOCK1", ["soc": .number(50), "bmsChgDsgState": .number(1)])
+    await model.refresh()
+    #expect(model.devices.map(\.isCharging) == [true, true])
+    _ = NSApplication.shared
+    let status = StatusMenu(model: model, versionTag: nil)
+    status.rebuild()
+    @MainActor func images(_ view: NSView) -> [NSImage] {
+      (view as? NSImageView)?.image.map { [$0] } ?? view.subviews.flatMap(images)
+    }
+    let batteries = status.menu.items.compactMap { $0.view as? DeviceRowView }.compactMap { images($0).first }
+    #expect(batteries.map { $0.accessibilityDescription == "charging" } == [true, false])
+  }
+
+  @Test func draggedDeviceKeepsItsPlace() async throws {
+    try await withDefaults("order") { defaults in
+      let api = MockAPI(), model = account(api, defaults: defaults)
+      await model.refresh()
+      let form = form(model)
+      #expect(form.deviceList.numberOfRows == 3)
+      // The places between the rows are counted with the dragged one.
+      #expect(form.moveDevice(from: 0, to: 3))
+      #expect(names(model) == ["STREAM 1", "STREAM 2", "STREAM 0"])
+      #expect(form.deviceBoxes.map { $0.accessibilityLabel() } == ["Show STREAM 1", "Show STREAM 2", "Show STREAM 0"])
+      #expect(form.moveDevice(from: 2, to: 1))
+      #expect(names(model) == ["STREAM 1", "STREAM 0", "STREAM 2"])
+      // Dropped where it was.
+      #expect(form.moveDevice(from: 1, to: 1) && form.moveDevice(from: 1, to: 2))
+      #expect(names(model) == ["STREAM 1", "STREAM 0", "STREAM 2"])
+      #expect(!form.moveDevice(from: 7, to: 0))
+      // The same through VoiceOver.
+      let up = try #require(form.deviceBoxes[1].accessibilityCustomActions()?.first)
+      #expect(up.handler?() == true)
+      #expect(names(model) == ["STREAM 0", "STREAM 1", "STREAM 2"])
+      #expect(form.deviceBoxes[0].accessibilityCustomActions()?.first?.handler?() == false)
+      #expect(form.moveDevice(from: 2, to: 0))
+      // The order survives a refresh and a restart, a new device comes last, and no serial number is saved.
+      await api.addStation(20)
+      await model.refresh()
+      #expect(names(model) == ["STREAM 2", "STREAM 0", "STREAM 1", "Garage"])
+      let next = account(api, defaults: defaults)
+      await next.refresh()
+      #expect(names(next) == ["STREAM 2", "STREAM 0", "STREAM 1", "Garage"])
+      #expect(defaults.stringArray(forKey: AppModel.orderKey)?.contains { $0.contains("MOCK") } == false)
+    }
+  }
+
   @Test func hiddenMainDeviceStillGivesTheCharge() async throws {
     try await withDefaults("main") { defaults in
       let api = MockAPI(levels: [(0, true), (99, true)])
@@ -247,7 +353,7 @@ import Testing
       let status = StatusMenu(model: model, versionTag: nil)
       status.rebuild()
       let notes = status.menu.items.compactMap { ($0.view as? MenuRowView)?.stack?.arrangedSubviews.first as? NSTextField }
-      #expect(notes.contains { $0.stringValue.hasPrefix("All devices are hidden") })
+      #expect(notes.contains { $0.stringValue.hasPrefix("No devices to show") })
     }
   }
 
