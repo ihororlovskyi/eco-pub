@@ -530,8 +530,9 @@ def check_guest(vm, facts):
 def start_server(vm):
   """The name of the EcoFlow server leads to a made-up one inside the guest, so nothing reaches EcoFlow. It stays there with the app."""
   script = vm.put(ROOT / "scripts/vm/fake-ecoflow.py", "fake-ecoflow.py")
-  # The certificate of an earlier job is good while it is valid: each new one would be one more that the VM trusts.
+  # The certificate of an earlier job is good while it is valid and belongs to the key: each new one would be one more that the VM trusts.
   known = vm.run(f"cd {GUEST_DIR} && test -s server.key && /usr/bin/openssl x509 -checkend 86400 -noout -in server.pem && "
+                 f"test \"$(/usr/bin/openssl x509 -pubkey -noout -in server.pem)\" = \"$(/usr/bin/openssl rsa -pubout -in server.key)\" && "
                  f"security verify-cert -c server.pem -p ssl -s {SERVER}", check=False).returncode == 0
   if not known:
     vm.run(f"""cd {GUEST_DIR} && umask 077 && o=/usr/bin/openssl &&
