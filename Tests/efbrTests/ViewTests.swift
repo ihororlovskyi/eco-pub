@@ -221,22 +221,48 @@ import Testing
   }
 
   @Test func deviceClosedToTheAPIIsOnlyInSettings() async throws {
-    let api = MockAPI()
-    let model = account(api)
-    await model.refresh()
-    let form = form(model)
-    let texts = { Self.texts(in: form.deviceList) }
-    #expect(names(model).count == 3 && form.deviceBoxes[1].isEnabled && !texts().contains(SettingsWindow.closedNote))
+    try await withDefaults("closed") { defaults in
+      let api = MockAPI()
+      let model = account(api, defaults: defaults)
+      await model.refresh()
+      let form = form(model)
+      let texts = { Self.texts(in: form.deviceList) }
+      #expect(names(model).count == 3 && form.deviceBoxes[1].isEnabled && !texts().contains(SettingsWindow.closedNote))
 
-    await api.refuse("BK11MOCK1")
-    await model.refresh()
-    form.showDevices()
-    #expect(names(model) == ["STREAM 0", "STREAM 2"])
-    #expect(form.deviceBoxes.map(\.state) == [.on, .off, .on])
-    #expect(form.deviceBoxes.map(\.isEnabled) == [true, false, true])
-    #expect(texts().filter { $0 == SettingsWindow.closedNote }.count == 1)
-    // The choice of the user is kept for the day EcoFlow opens the device.
-    #expect(!model.isHidden(model.devices[1]))
+      await api.refuse("BK11MOCK1")
+      await model.refresh()
+      form.showDevices()
+      #expect(names(model) == ["STREAM 0", "STREAM 2"])
+      #expect(form.deviceBoxes.map(\.state) == [.on, .off, .on])
+      #expect(form.deviceBoxes.map(\.isEnabled) == [true, false, true])
+      #expect(texts().filter { $0 == SettingsWindow.closedNote }.count == 1)
+      // The choice of the user is kept for the day EcoFlow opens the device.
+      #expect(!model.isHidden(model.devices[1]))
+    }
+  }
+
+  @Test func closedDeviceStaysOutOfTheMenuWithoutAnAnswer() async throws {
+    try await withDefaults("closed-later") { defaults in
+      let api = MockAPI()
+      await api.refuse("BK11MOCK1")
+      await account(api, defaults: defaults).refresh()
+
+      // Also after a new start of the app.
+      let model = account(api, defaults: defaults)
+      await api.setOnline(1, false)
+      await model.refresh()
+      #expect(names(model) == ["STREAM 0", "STREAM 2"])
+      await api.setOnline(1, true)
+      await api.failQuotas("BK11MOCK1")
+      await model.refresh()
+      #expect(names(model) == ["STREAM 0", "STREAM 2"])
+
+      // EcoFlow has opened it.
+      let opened = account(MockAPI(), defaults: defaults)
+      await opened.refresh()
+      #expect(names(opened).count == 3)
+      #expect(defaults.stringArray(forKey: AppModel.closedKey) == [])
+    }
   }
 
   private static func texts(in list: NSTableView) -> [String] {

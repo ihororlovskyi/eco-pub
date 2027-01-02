@@ -65,7 +65,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
     let visible = model.visibleDevices
     if visible.isEmpty, !model.devices.isEmpty {
-      menu.addItem(noteItem("No devices to show. Choose them in Settings…"))
+      menu.addItem(noteItem("No devices to show. See Devices in Settings…"))
     }
     for (index, device) in visible.enumerated() {
       menu.addItem(deviceItem(device, hasDivider: index > 0))

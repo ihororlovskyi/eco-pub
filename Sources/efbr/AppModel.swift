@@ -10,6 +10,7 @@ final class AppModel {
   static let hiddenKey = "hiddenDevices"
   static let percentageKey = "showsPercentage"
   static let orderKey = "deviceOrder"
+  static let closedKey = "closedDevices"
   static let feedNameKey = "feedName"
   static let unreadableKeysMessage = "Couldn’t read the keys from Keychain. Showing sample devices."
 
@@ -22,6 +23,8 @@ final class AppModel {
   private var hidden: Set<String>
   /// Fingerprints of the devices in the order the user gave them. A new device comes after them.
   private var order: [String]
+  /// Fingerprints of the devices closed to the API. Only an answer of a connected device says so.
+  private var closed: Set<String>
   private(set) var isDemo: Bool
   private(set) var isLoading = false
   private(set) var lastError: String?
@@ -71,6 +74,7 @@ final class AppModel {
     showsPercentage = defaults.object(forKey: Self.percentageKey) as? Bool ?? true
     hidden = Set(defaults.stringArray(forKey: Self.hiddenKey) ?? [])
     order = defaults.stringArray(forKey: Self.orderKey) ?? []
+    closed = Set(defaults.stringArray(forKey: Self.closedKey) ?? [])
     skippedStore = forceDemo
     let stored = forceDemo ? .none : store.read()
     if case .found(let credentials) = stored {
@@ -119,6 +123,25 @@ final class AppModel {
     // A device missing now, like one of another account, keeps its place among those behind the others.
     order = shown + order.filter { !shown.contains($0) }
     defaults.set(order, forKey: Self.orderKey)
+  }
+
+  /// A closed device that is offline or could not be read must not come back to the menu.
+  private func markingClosed(_ snapshots: [DeviceSnapshot]) -> [DeviceSnapshot] {
+    let before = closed
+    let marked = snapshots.map { snapshot in
+      var device = snapshot
+      let key = Self.fingerprint(device.sn)
+      if device.isClosed {
+        closed.insert(key)
+      } else if device.online, !device.readFailed {
+        closed.remove(key)
+      } else if closed.contains(key) {
+        device.isUnsupported = true
+      }
+      return device
+    }
+    if closed != before { defaults.set(closed.sorted(), forKey: Self.closedKey) }
+    return marked
   }
 
   private func ordered(_ snapshots: [DeviceSnapshot]) -> [DeviceSnapshot] {
@@ -207,7 +230,7 @@ final class AppModel {
     do {
       let snapshots = try await read.value
       guard request == latestRefresh else { return }
-      devices = ordered(snapshots)
+      devices = ordered(markingClosed(snapshots))
       if !isDemo {
         notifier?.prepare()
         for alert in watch.alerts(for: devices) { notifier?.show(alert) }

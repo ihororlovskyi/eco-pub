@@ -87,13 +87,15 @@ import Testing
   }
 
   @Test func batteryClosedToTheAPIDoesNotHideTheLevel() async throws {
-    let api = MockAPI()
-    await api.refuse("BK11MOCK1")
-    let model = account(api)
-    await model.refresh()
-    #expect(model.menuBarLevel == 76)
-    let closed = try #require(model.devices.first { $0.sn == "BK11MOCK1" })
-    #expect(closed.isClosed && !model.visibleDevices.contains { $0.sn == closed.sn })
+    try await withDefaults("closed-level") { defaults in
+      let api = MockAPI()
+      await api.refuse("BK11MOCK1")
+      let model = account(api, defaults: defaults)
+      await model.refresh()
+      #expect(model.menuBarLevel == 76)
+      let closed = try #require(model.devices.first { $0.sn == "BK11MOCK1" })
+      #expect(closed.isClosed && !model.visibleDevices.contains { $0.sn == closed.sn })
+    }
   }
 
   @Test func microinverterDoesNotHideTheLevel() async throws {
