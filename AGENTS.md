@@ -18,7 +18,7 @@ This repository holds EcoPub, a macOS menu bar app for EcoFlow STREAM devices. T
 1. The version of a build comes from the newest heading of `CHANGELOG.md`.
 1. Never commit EcoFlow access keys, secret keys or serial numbers of real devices. Test fixtures use
    made-up serial numbers.
-1. Test the app in a disposable macOS VM, on your own and from this repository alone:
+1. Test the app in the macOS VM `apps-shared`, on your own and from this repository alone:
    1. `scripts/vm-test.sh doctor` says what is missing. It checks that `.env/.env` exists, that Git ignores it and
       that `TART_USERNAME` and `TART_USER_PASSWORD` are set, without showing a value. `scripts/vm/README.md` says
       how to make the file on a new Mac. When both are set, never ask the user for them again.
@@ -28,9 +28,12 @@ This repository holds EcoPub, a macOS menu bar app for EcoFlow STREAM devices. T
       tested. `open` keeps the VM in a window for a person.
    1. When macOS wants a person, do not get around it: report that one blocker. Never use an account or a password
       of the Mac itself, never print a value of `.env/.env` and never commit the file.
-   1. macOS allows two running VMs: never stop or change one you did not start.
-1. The runner has tests of its own, which need no VM and run in CI: `python3 scripts/vm/test_vmtest.py`. A new
-   function of the app needs its check in `scripts/test-vm.py` and its line in `scripts/vm/app.py`.
+   1. Other apps live in that VM too. A job removes the earlier version of this app, tests the new one and leaves it there:
+      change nothing else in the VM, never delete it and make no copy of it for a test.
+   1. One job and one VM at a time: wait with `--wait MINUTES`, and never stop or change a VM you did not start.
+1. The runner has tests of its own, which need no VM and run in CI: `python3 scripts/vm/test_vmtest.py` and
+   `python3 scripts/vm/test_shared.py`. A new function of the app needs its check in `scripts/test-vm.py` and its line in
+   `scripts/vm/app.py`.
 
 ## Git and replies
 
