@@ -573,17 +573,19 @@ def upgrade(vm, app, archive, version):
     text, count = re.subn(rf'^  {field} ".*"$', f'  {field} "{value}"', text, flags=re.M)
     expect(count == 1, f"{count} lines of {field} in the cask")
   vm.run(f"cat > {cask}", stdin=text.encode())
-  running = app.running()
   brew = vm.background(f"HOMEBREW_NO_AUTO_UPDATE=1 brew upgrade --cask {CASK}")
   try:
-    # brew opens the app again and waits until the user answers Gatekeeper.
-    if running:
-      vm.press(GATEKEEPER, "AXButton", "OK", 120)
+    # brew opens the app again and waits until the user answers Gatekeeper. A build that macOS knows from an earlier job has no warning.
+    button = vm.wait_for("the warning or the end of brew", lambda: next(
+      (name for name in ("OK", "Cancel") if vm.element(GATEKEEPER, "AXButton", name)), brew.poll() is not None and "none"), 120)
+    if button != "none":
+      vm.press(GATEKEEPER, "AXButton", button)
     output = brew.communicate(timeout=180)[0].decode()
   finally:
     brew.kill()
   expect(brew.returncode == 0, "brew upgrade: " + output[-1500:])
-  return "brew upgrade" + (", which waits at the Gatekeeper warning until the user closes it" if running else "")
+  vmtest.App(vm).quit()
+  return "brew upgrade" + (", which waits at the Gatekeeper warning until the user closes it" if button != "none" else "")
 
 
 def place(vm, app, archive, updated):
@@ -720,6 +722,7 @@ def run(args, output, work):
   with shared.session(args.wait, output, facts) as (vm, report):
     app, known = EcoPub(vm), vmtest.App(vm)
     report.on_failure = app.evidence
+    vmtest.keep(vm, known, archive)
     vmtest.previous(report, vm, known)
     report.check("guest", "macOS of the VM", lambda: check_guest(vm, facts))
     report.check("candidate-paths", "candidate: no paths of this Mac", lambda: check_paths(archive, work))
@@ -754,7 +757,7 @@ def run(args, output, work):
     report.check("uninstall", "candidate: uninstall with Homebrew", lambda: uninstall(vm, app), ["candidate-install"])
     report.check("installer", "candidate: install.sh from a clone",
                  lambda: check_installer(vm, app, source, commit, version, work), ["uninstall"])
-    report.check("candidate-again", "candidate: installed again", lambda: vmtest.put_back(vm, known, archive), ["uninstall"])
+    report.check("candidate-again", "candidate: installed again", lambda: vmtest.put_back(vm, known, archive), ["previous"])
     (output / "requests.log").write_text("".join(json.dumps(item) + "\n" for item in app.requests()))
   for name, (title, reason) in LIMITS.items():
     report.check(name, title, lambda: skip(reason))

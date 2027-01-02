@@ -5,11 +5,11 @@ machine. The VM stays, so everything is put back; the Mac of the user is not tou
 """
 from contextlib import contextmanager
 
-from tartvm import Failed
+from tartvm import GUEST_DIR, Failed
 
 AGENT = "com.apple.SecurityAgent"
-# The keychain of a check, with an empty password, and the one of the user.
-KEYCHAIN, LOGIN = "~/Library/Keychains/vmtest.keychain-db", "~/Library/Keychains/login.keychain-db"
+# The keychain of a check, with an empty password, and what the user had before it.
+KEYCHAIN, BEFORE = "~/Library/Keychains/vmtest.keychain-db", f"{GUEST_DIR}/keychains"
 
 
 def only_in_guest(vm):
@@ -25,6 +25,7 @@ def allowed_item(vm, service, account, value, app):
   """
   only_in_guest(vm)
   keychain = KEYCHAIN
+  vm.run(f"security default-keychain -d user > {BEFORE}.default && security list-keychains -d user > {BEFORE}.list")
   try:
     vm.run(f"""set -e
 security create-keychain -p '' {keychain}
@@ -41,8 +42,8 @@ security set-generic-password-partition-list -S "cdhash:$hash" -s '{service}' -a
 
 
 def leave_keychain(vm):
-  vm.run(f"security default-keychain -d user -s {LOGIN}; security list-keychains -d user -s {LOGIN}; "
-         f"security delete-keychain {KEYCHAIN}")
+  vm.run(f"xargs security default-keychain -d user -s < {BEFORE}.default && "
+         f"xargs security list-keychains -d user -s < {BEFORE}.list && security delete-keychain {KEYCHAIN}")
 
 
 def forget_keys(vm, service):

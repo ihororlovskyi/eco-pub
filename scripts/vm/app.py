@@ -39,6 +39,8 @@ class App:
   apart = ("the real EcoFlow server and real devices", "an installation on a Mac that never had the app")
   # Settings that the app writes by itself: another app of the VM may not count that as a change.
   own_settings = ()
+  # Whether macOS has a question for a person only when a new build replaces one that was used.
+  asks_after_update = True
   PERMISSIONS = ()
   ACCESS, SECRET = "vm-access-key", "vm-secret-key"
   # As the app stores them: account and value of its Keychain item.
