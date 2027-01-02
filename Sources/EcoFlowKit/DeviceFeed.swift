@@ -19,6 +19,7 @@ public actor DeviceFeed {
   private let now: @Sendable () -> Date
   private var values: [String: [String: (value: JSONValue, date: Date)]] = [:]
   private var listening: [String] = []
+  private var opening: Task<Void, Never>?
   private var connection: NWConnection?
   private var session: Task<Void, Never>?
   private var lastSign = Date.distantPast
@@ -33,16 +34,24 @@ public actor DeviceFeed {
   }
 
   /// What the devices reported lately. Opens the connection when there is none and does not wait for it.
-  func reports(of serials: [String], login: @Sendable () async throws -> Login) async -> [String: [String: JSONValue]] {
+  func reports(of serials: [String], login: @escaping @Sendable () async throws -> Login) -> [String: [String: JSONValue]] {
     let serials = serials.sorted()
     if connection != nil, serials != listening || now().timeIntervalSince(lastSign) > Self.silence { stop() }
-    if connection == nil, !serials.isEmpty, let login = try? await login(), !Task.isCancelled, connection == nil {
-      open(login, serials)
+    // A cancelled reading belongs to an app that is switched off or has other keys.
+    if connection == nil, opening == nil, !serials.isEmpty, !Task.isCancelled {
+      opening = Task {
+        let login = try? await login()
+        guard !Task.isCancelled else { return }
+        opening = nil
+        if let login { open(login, serials) }
+      }
     }
     return fresh()
   }
 
   public func stop() {
+    opening?.cancel()
+    opening = nil
     session?.cancel()
     connection?.cancel()
     session = nil

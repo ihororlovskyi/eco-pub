@@ -92,16 +92,30 @@ private let unplugged: [String: JSONValue] = ["gridConnectionSta": .string("PANE
     #expect(notifier.take().isEmpty)
     await api.report("BK11MOCK0", ["bmsChgDsgState": .number(1)])
     await model.refresh()
+    #expect(notifier.take().isEmpty)
+    await api.report("BK11MOCK0", ["soc": .number(4)])
+    await model.refresh()
     #expect(notifier.take().count == 1)
+  }
+
+  @Test func emptyBatteryAtRestIsNoNews() async {
+    let api = MockAPI(levels: [(50, true)]), notifier = MockNotifier()
+    await api.report("BK11MOCK0", ["soc": .number(5), "bmsChgDsgState": .number(0)])
+    let model = account(api, notifier: notifier)
+    await model.refresh()
+    await model.refresh()
+    #expect(notifier.take().isEmpty)
   }
 
   /// A hidden device and a power station count too.
   @Test func everyDeviceWithABatteryIsWatched() async throws {
     try await withDefaults("alerts") { defaults in
       let api = MockAPI(levels: [(50, true)]), notifier = MockNotifier()
-      await api.addStation(10)
+      await api.addStation(11)
       let model = account(api, defaults: defaults, notifier: notifier)
       model.setHidden(true, sn: "R331MOCK0")
+      await model.refresh()
+      await api.setStation(0, 10)
       await model.refresh()
       #expect(notifier.take() == [.lowBattery(sn: "R331MOCK0", name: "Garage", percent: 10)])
     }

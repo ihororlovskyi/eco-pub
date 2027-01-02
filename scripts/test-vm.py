@@ -285,7 +285,7 @@ def check_readings(app):
     return ", ".join(sorted(wanted))
   texts = app.texts()
   if app.since((0, 0, 2)):
-    wanted = {"620 W in", "410 W in", "64% · 840 W in · 45 W out"}
+    wanted = {"STREAM system", "73% · 1030 W in · 141 W out", "620 W in", "410 W in", "64% · 840 W in · 45 W out"}
   else:
     wanted = {"64% · 45 W out"}
   expect(wanted <= set(texts), f"missing: {wanted - set(texts)}")

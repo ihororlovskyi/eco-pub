@@ -79,7 +79,8 @@ public enum JSONValue: Equatable, Sendable {
   public var string: String? {
     switch self {
     case .string(let s): return s
-    case .number(let n): return n == n.rounded() ? String(Int64(n)) : String(n)
+    // A number too large for Int64 would stop the app.
+    case .number(let n): return n == n.rounded() && abs(n) < 1e15 ? String(Int64(n)) : String(n)
     case .bool(let b): return b ? "true" : "false"
     default: return nil
     }

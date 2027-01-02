@@ -14,10 +14,12 @@ import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import select
 import socketserver
 import ssl
 import sys
 import threading
+import time
 from urllib.parse import parse_qsl, urlsplit
 
 ACCESS, SECRET = "vm-access-key", "vm-secret-key"
@@ -132,22 +134,32 @@ def texts(data):
 
 
 class Listener(socketserver.BaseRequestHandler):
-  def packet(self):
-    def read(count):
-      data = b""
-      while len(data) < count:
-        part = self.request.recv(count - len(data))
-        if not part:
-          raise ConnectionError
-        data += part
-      return data
-    kind, size, shift = read(1)[0], 0, 0
-    while True:
-      digit = read(1)[0]
-      size |= (digit & 0x7F) << shift
-      shift += 7
-      if digit < 0x80:
-        return kind >> 4, read(size)
+  """One thread reads and writes: a TLS socket does not take both at once."""
+
+  def packets(self):
+    """The complete packets that have arrived, after a wait until the next report at most."""
+    if not self.request.pending():
+      select.select([self.request], [], [], max(0, self.next_report - time.monotonic()))
+    if self.request.pending() or select.select([self.request], [], [], 0)[0]:
+      part = self.request.recv(65536)
+      if not part:
+        raise ConnectionError
+      self.buffer += part
+    while len(self.buffer) > 1:
+      size, index = 0, 1
+      while True:
+        if index >= len(self.buffer):
+          return
+        digit = self.buffer[index]
+        size |= (digit & 0x7F) << 7 * (index - 1)
+        index += 1
+        if digit < 0x80:
+          break
+      if len(self.buffer) < index + size:
+        return
+      kind, body = self.buffer[0] >> 4, self.buffer[index:index + size]
+      self.buffer = self.buffer[index + size:]
+      yield kind, body
 
   def send(self, kind, body):
     size, head = len(body), bytes([kind])
@@ -156,47 +168,46 @@ class Listener(socketserver.BaseRequestHandler):
       head += bytes([digit | (0x80 if size else 0)])
       if not size:
         break
-    with self.lock:
-      self.request.sendall(head + body)
+    self.request.sendall(head + body)
 
-  def report(self, serials):
+  def report(self):
     try:
-      while not self.ended.wait(2):
-        changes = Path(sys.argv[3] + ".reports")
-        changed = json.loads(changes.read_text()) if changes.exists() else {}
-        for sn in serials:
-          values = {**REPORTS[sn], **changed.get(sn, {})}
-          self.send(0x30, text(f"/open/{LISTENER}/{sn}/quota".encode()) + json.dumps(values).encode())
+      changed = json.loads(Path(sys.argv[3] + ".reports").read_text())
     except (OSError, ValueError):
-      pass
+      # No such file, or one that is being written: the next report takes it.
+      changed = {}
+    for sn in self.serials:
+      values = {**REPORTS[sn], **changed.get(sn, {})}
+      self.send(0x30, text(f"/open/{LISTENER}/{sn}/quota".encode()) + json.dumps(values).encode())
 
-  def handle(self):
-    self.lock, self.ended = threading.Lock(), threading.Event()
-    try:
-      kind, body = self.packet()
+  def answer(self, kind, body):
+    """False ends the connection."""
+    if kind == 1:
       # The protocol name, its level, the flags and the time between pings take ten bytes.
       _, user, password = texts(body[10:])
-      allowed = kind == 1 and (user, password) == (LISTENER.encode(), PASSWORD.encode())
-      self.send(0x20, bytes([0, 0 if allowed else 5]))
-      while allowed:
-        kind, body = self.packet()
-        if kind == 8:
-          topics, rest = [], body[2:]
-          while rest:
-            size = int.from_bytes(rest[:2], "big")
-            topics.append(rest[2:2 + size].decode())
-            rest = rest[3 + size:]
-          self.send(0x90, body[:2] + bytes(len(topics)))
-          serials = [sn for sn in REPORTS if f"/open/{LISTENER}/{sn}/quota" in topics]
-          threading.Thread(target=self.report, args=(serials,), daemon=True).start()
-        elif kind == 12:
-          self.send(0xD0, b"")
-        elif kind == 14:
-          break
+      self.allowed = (user, password) == (LISTENER.encode(), PASSWORD.encode())
+      self.send(0x20, bytes([0, 0 if self.allowed else 5]))
+    elif kind == 8 and self.allowed:
+      topics, rest = [], body[2:]
+      while rest:
+        size = int.from_bytes(rest[:2], "big")
+        topics.append(rest[2:2 + size].decode())
+        rest = rest[3 + size:]
+      self.send(0x90, body[:2] + bytes(len(topics)))
+      self.serials = [sn for sn in REPORTS if f"/open/{LISTENER}/{sn}/quota" in topics]
+    elif kind == 12:
+      self.send(0xD0, b"")
+    return self.allowed and kind != 14
+
+  def handle(self):
+    self.buffer, self.serials, self.allowed, self.next_report = b"", [], False, time.monotonic() + 2
+    try:
+      while all([self.answer(*packet) for packet in self.packets()]):
+        if time.monotonic() >= self.next_report:
+          self.report()
+          self.next_report = time.monotonic() + 2
     except (OSError, ValueError):
       pass
-    finally:
-      self.ended.set()
 
 
 class MQTTServer(socketserver.ThreadingTCPServer):

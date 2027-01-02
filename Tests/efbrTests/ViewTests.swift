@@ -219,6 +219,25 @@ import Testing
     }
   }
 
+  @Test func onlyAChargingDeviceHasABoltInItsBattery() async throws {
+    let api = MockAPI(levels: [(50, true), (50, true)]), model = account(api)
+    // The system of both batteries charges; the second one discharges.
+    await api.setMain("BK11MOCK0")
+    await api.setPower("BK11MOCK0", grid: 1000, load: 100)
+    await api.report("BK11MOCK0", ["soc": .number(50), "bmsChgDsgState": .number(2)])
+    await api.report("BK11MOCK1", ["soc": .number(50), "bmsChgDsgState": .number(1)])
+    await model.refresh()
+    #expect(model.devices.map(\.isCharging) == [true, true])
+    _ = NSApplication.shared
+    let status = StatusMenu(model: model, versionTag: nil)
+    status.rebuild()
+    @MainActor func images(_ view: NSView) -> [NSImage] {
+      (view as? NSImageView)?.image.map { [$0] } ?? view.subviews.flatMap(images)
+    }
+    let batteries = status.menu.items.compactMap { $0.view as? DeviceRowView }.compactMap { images($0).first }
+    #expect(batteries.map { $0.accessibilityDescription == "charging" } == [true, false])
+  }
+
   @Test func draggedDeviceKeepsItsPlace() async throws {
     try await withDefaults("order") { defaults in
       let api = MockAPI(), model = account(api, defaults: defaults)

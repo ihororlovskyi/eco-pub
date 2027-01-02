@@ -28,12 +28,14 @@ struct PowerWatch {
   /// Above this the device can warn again, so a level around 10% does not repeat the message.
   private static let recovered = 12.0
 
+  private var percents: [String: Int] = [:]
   private var wallPower: [String: Bool] = [:]
   private var lost: Set<String> = []
   private var warned: Set<String> = []
 
-  /// A device seen first without wall power is no news: it may never have been plugged in. An offline
-  /// device keeps its last known state, because the router can go down together with the power.
+  /// Only a change is news: a device seen first without wall power may never have been plugged in, and an
+  /// empty battery at rest loses nothing. An offline device keeps its last known state, because the router
+  /// can go down together with the power.
   mutating func alerts(for devices: [DeviceSnapshot]) -> [PowerAlert] {
     var alerts: [PowerAlert] = [], hasNews = false
     for device in devices where device.online {
@@ -47,10 +49,11 @@ struct PowerWatch {
         wallPower[device.sn] = isOn
       }
       if let charge = device.charge {
-        let percent = Int(charge.rounded())
+        let percent = Int(charge.rounded()), falls = percents[device.sn].map { percent < $0 } ?? false
+        percents[device.sn] = percent
         if charge > Self.recovered {
           warned.remove(device.sn)
-        } else if percent <= Self.lowLevel, !device.chargesItself, warned.insert(device.sn).inserted {
+        } else if percent <= Self.lowLevel, falls, !device.chargesItself, warned.insert(device.sn).inserted {
           alerts.append(.lowBattery(sn: device.sn, name: device.name, percent: percent))
         }
       }

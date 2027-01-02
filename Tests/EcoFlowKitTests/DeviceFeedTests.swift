@@ -117,7 +117,10 @@ private final class Clock: @unchecked Sendable {
     broker.publish("/open/open-1/BK11A/quota", #"{"id":1,"params":{"soc":45}}"#)
     broker.publish("/open/open-1/BK11A/status", #"{"params":{"soc":1}}"#)
     broker.publish("/open/open-1/BK11A/quota", "nonsense")
-    #expect(await soon { await feed.fresh()["BK11A"]?["soc"] == .number(45) })
+    // The last one shows that the two before it have been read.
+    broker.publish("/open/open-1/BK11A/quota", #"{"marker":1}"#)
+    #expect(await soon { await feed.fresh()["BK11A"]?["marker"] != nil })
+    #expect(await feed.fresh()["BK11A"]?["soc"] == .number(45))
     #expect(await feed.fresh()["BK11A"]?["gridConnectionSta"] == .string("PANEL_GRID_IN"))
     #expect(await feed.reports(of: ["BK11A"], login: login(port)).count == 1 && broker.count == 1)
     clock.pass(DeviceFeed.freshness + 1)
@@ -152,10 +155,72 @@ private final class Clock: @unchecked Sendable {
     #expect(!broker.bytes.contains(Data("/open/".utf8)))
   }
 
-  @Test func nobodyLogsInWithoutABatteryOrAnAnswer() async {
+  @Test func nobodyLogsInWithoutABatteryOrForACancelledReading() async throws {
+    let broker = try Broker()
+    let port = await broker.start()
     let feed = DeviceFeed(clientID: "test", security: .tcp)
-    #expect(await feed.reports(of: [], login: { Issue.record("asked"); throw EcoFlowError.malformedResponse }).isEmpty)
-    #expect(await feed.reports(of: ["BK11A"], login: { throw EcoFlowError.http(500) }).isEmpty)
+    _ = await feed.reports(of: [], login: login(port))
+    await Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      _ = await feed.reports(of: ["BK11A"], login: login(port))
+    }.value
+    // Stopped while the login was on its way.
+    _ = await feed.reports(of: ["BK11A"], login: {
+      try? await Task.sleep(for: .milliseconds(50))
+      return DeviceFeed.Login(host: "127.0.0.1", port: port, account: "open-1", password: "fake-mqtt")
+    })
+    await feed.stop()
+    try await Task.sleep(for: .milliseconds(200))
+    #expect(broker.count == 0)
+    // A refused login is asked for again by the next reading.
+    _ = await feed.reports(of: ["BK11A"], login: { throw EcoFlowError.http(500) })
+    #expect(await soon {
+      _ = await feed.reports(of: ["BK11A"], login: login(port))
+      return broker.count == 1
+    })
+    await feed.stop()
+  }
+
+  private struct Certification: HTTPTransport {
+    let body: String
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+      #expect(request.url?.path == "/iot-open/sign/certification" && request.value(forHTTPHeaderField: "sign") != nil)
+      return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+    }
+  }
+
+  @Test func loginComesFromTheCertification() async throws {
+    func read(_ data: String) async throws -> DeviceFeed.Login {
+      try await OpenAPIClient(credentials: Credentials(accessKey: "fake-access", secretKey: "fake-secret", region: .europe),
+                              transport: Certification(body: #"{"code":"0","data":\#(data)}"#)).certification()
+    }
+    let login = try await read(#"{"url":"mqtt.test","port":"8883","protocol":"mqtts","certificateAccount":"open-1","certificatePassword":"fake-mqtt"}"#)
+    #expect(login == DeviceFeed.Login(host: "mqtt.test", port: 8883, account: "open-1", password: "fake-mqtt"))
+    for broken in [#"{"url":"mqtt.test","port":"88830","certificateAccount":"a","certificatePassword":"b"}"#, #"{"url":"mqtt.test"}"#] {
+      await #expect(throws: EcoFlowError.malformedResponse) { try await read(broken) }
+    }
+  }
+
+  private actor Household: EcoFlowAPI {
+    private(set) var asked: [[String]] = []
+    func devices() async throws -> [DeviceListItem] {
+      [("BK11A", true), ("BK12B", false), ("BK01C", true), ("R331D", true)].map { DeviceListItem(sn: $0.0, name: $0.0, online: $0.1) }
+    }
+    func allQuotas(sn: String) async throws -> [String: JSONValue] { ["cmsBattSoc": .number(0), "pd.soc": .number(64)] }
+    func mainSerial(sn: String) async throws -> String { sn }
+    func setOutlet(sn: String, kind: DeviceKind, outlet: OutletID, on: Bool) async throws {}
+    func setChargeLimit(sn: String, watts: Int) async throws {}
+    func reports(of serials: [String]) async -> [String: [String: JSONValue]] {
+      asked.append(serials)
+      return ["BK11A": ["soc": .number(46)], "BK12B": ["soc": .number(30)], "R331D": ["soc": .number(1)]]
+    }
+  }
+
+  @Test func onlyConnectedStreamBatteriesTakeTheirReports() async throws {
+    let home = Household()
+    let charges = Dictionary(uniqueKeysWithValues: try await home.snapshots().map { ($0.sn, $0.charge) })
+    #expect(await home.asked == [["BK11A", "BK12B"]])
+    #expect(charges == ["BK11A": 46, "BK12B": nil, "BK01C": nil, "R331D": 64])
   }
 
   private func battery(_ reports: [String: JSONValue], _ quotas: [String: JSONValue] = [:]) -> DeviceSnapshot {
@@ -189,7 +254,7 @@ private final class Clock: @unchecked Sendable {
 
   @Test(arguments: [(JSONValue.string("PANEL_GRID_IN"), true), (.string("PANEL_FEED_GRID"), true), (.number(1), true),
                     (.string("PANEL_GRID_NOT_ONLINE"), false), (.number(2), false),
-                    (.string("PANEL_GRID_STA_NO_VAILD"), nil), (.number(0), nil)] as [(JSONValue, Bool?)])
+                    (.string("PANEL_GRID_STA_NO_VAILD"), nil), (.number(0), nil), (.number(1e300), nil)] as [(JSONValue, Bool?)])
   func wallPowerComesFromTheStateOfThePlug(_ state: JSONValue, _ expected: Bool?) {
     #expect(battery(["gridConnectionSta": state]).hasWallPower == expected)
   }

@@ -70,6 +70,8 @@ actor MockAPI: EcoFlowAPI {
     stations.append(("R331MOCK\(stations.count)", level, product))
   }
 
+  func setStation(_ index: Int, _ level: Double) { stations[index].level = level }
+
   private var power: [String: (grid: Double, load: Double)] = [:]
 
   /// What the main device says about the power of its system.

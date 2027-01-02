@@ -40,9 +40,11 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate, NSToolbarDelegate, NS
   private(set) lazy var devicesNote = Views.paragraph("", width: Self.width - 28, alignment: .left)
   /// One checkbox for each device; its identifier is the serial number.
   private(set) var deviceBoxes: [NSButton] = []
-  /// A row is dragged by its number: a serial number never gets to the pasteboard.
+  /// Only says that a row is dragged: a serial number never gets to the pasteboard.
   private static let dragType = NSPasteboard.PasteboardType("com.ihororlovskyi.efbr.device-row")
   let deviceList = NSTableView()
+  /// The rows can change under the pointer, so their numbers say nothing at the drop.
+  private var draggedDevice: String?
   private let deviceScroll = NSScrollView()
   private lazy var deviceHeight = deviceScroll.heightAnchor.constraint(equalToConstant: 0)
   private var listedDevices: [ListedDevice]?
@@ -142,8 +144,13 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate, NSToolbarDelegate, NS
 
   func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
     let item = NSPasteboardItem()
-    item.setString(String(row), forType: Self.dragType)
+    item.setString("", forType: Self.dragType)
     return item
+  }
+
+  func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, willBeginAt point: NSPoint,
+                 forRowIndexes rows: IndexSet) {
+    draggedDevice = rows.first.flatMap { listedDevices?[$0].sn }
   }
 
   func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
@@ -156,7 +163,7 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate, NSToolbarDelegate, NS
 
   func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
                  dropOperation: NSTableView.DropOperation) -> Bool {
-    guard let from = info.draggingPasteboard.string(forType: Self.dragType).flatMap(Int.init) else { return false }
+    guard let from = listedDevices?.firstIndex(where: { $0.sn == draggedDevice }) else { return false }
     return moveDevice(from: from, to: row)
   }
 
