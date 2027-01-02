@@ -49,6 +49,7 @@ struct PowerWatch {
         wallPower[device.sn] = isOn
       }
       if let charge = device.charge {
+        // The fall itself shows the discharge: a battery that stops at its limit already reports rest.
         let percent = Int(charge.rounded()), falls = percents[device.sn].map { percent < $0 } ?? false
         percents[device.sn] = percent
         if charge > Self.recovered {

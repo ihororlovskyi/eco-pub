@@ -159,11 +159,17 @@ private final class Clock: @unchecked Sendable {
     let broker = try Broker()
     let port = await broker.start()
     let feed = DeviceFeed(clientID: "test", security: .tcp)
-    _ = await feed.reports(of: [], login: login(port))
+    let unwanted: @Sendable () async throws -> DeviceFeed.Login = {
+      Issue.record("asked for the login")
+      throw EcoFlowError.malformedResponse
+    }
+    _ = await feed.reports(of: [], login: unwanted)
+    try await Task.sleep(for: .milliseconds(50))
     await Task {
       withUnsafeCurrentTask { $0?.cancel() }
-      _ = await feed.reports(of: ["BK11A"], login: login(port))
+      _ = await feed.reports(of: ["BK11A"], login: unwanted)
     }.value
+    try await Task.sleep(for: .milliseconds(50))
     // Stopped while the login was on its way.
     _ = await feed.reports(of: ["BK11A"], login: {
       try? await Task.sleep(for: .milliseconds(50))

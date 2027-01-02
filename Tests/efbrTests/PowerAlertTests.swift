@@ -107,6 +107,16 @@ private let unplugged: [String: JSONValue] = ["gridConnectionSta": .string("PANE
     #expect(notifier.take().isEmpty)
   }
 
+  @Test func batteryThatStopsAtItsLimitWarns() async {
+    let (api, model, notifier) = await streams(1)
+    await api.report("BK11MOCK0", ["soc": .number(11), "bmsChgDsgState": .number(1)])
+    await model.refresh()
+    #expect(notifier.take().isEmpty)
+    await api.report("BK11MOCK0", ["soc": .number(10), "bmsChgDsgState": .number(0)])
+    await model.refresh()
+    #expect(notifier.take() == [.lowBattery(sn: "BK11MOCK0", name: "STREAM 0", percent: 10)])
+  }
+
   /// A hidden device and a power station count too.
   @Test func everyDeviceWithABatteryIsWatched() async throws {
     try await withDefaults("alerts") { defaults in

@@ -172,12 +172,14 @@ class Listener(socketserver.BaseRequestHandler):
 
   def report(self):
     try:
-      changed = json.loads(Path(sys.argv[3] + ".reports").read_text())
-    except (OSError, ValueError):
-      # No such file, or one that is being written: the next report takes it.
-      changed = {}
+      self.changed = json.loads(Path(sys.argv[3] + ".reports").read_text())
+    except FileNotFoundError:
+      self.changed = {}
+    except ValueError:
+      # The file is being written: the last values stay until the next report.
+      pass
     for sn in self.serials:
-      values = {**REPORTS[sn], **changed.get(sn, {})}
+      values = {**REPORTS[sn], **self.changed.get(sn, {})}
       self.send(0x30, text(f"/open/{LISTENER}/{sn}/quota".encode()) + json.dumps(values).encode())
 
   def answer(self, kind, body):
@@ -200,7 +202,8 @@ class Listener(socketserver.BaseRequestHandler):
     return self.allowed and kind != 14
 
   def handle(self):
-    self.buffer, self.serials, self.allowed, self.next_report = b"", [], False, time.monotonic() + 2
+    self.buffer, self.serials, self.changed = b"", [], {}
+    self.allowed, self.next_report = False, time.monotonic() + 2
     try:
       while all([self.answer(*packet) for packet in self.packets()]):
         if time.monotonic() >= self.next_report:
