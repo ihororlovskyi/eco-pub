@@ -111,8 +111,9 @@ exit code.
    keys after an update.
 4. Run in Terminal in the update window: the released version is never older than the latest release here.
 5. The messages about wall power and a low battery: macOS asks a person whether EcoPub may send them. `open` shows them:
-   when the menu has the made-up devices, choose Allow in the question of macOS, then write this in Terminal of the VM. Both
-   messages come within about a minute, and after `rm` of the file all is as before:
+   choose Allow in the question of macOS, wait until VM Ultra has its own charge of 76% in the menu (the second reading
+   brings it, a minute after the first), then write this in Terminal of the VM. Both messages come with the next reading.
+   Written too early it brings none, because only a change is news: delete the file, wait for 76% and write it again.
 
    ```sh
    echo '{"BK11VMTEST000001": {"gridConnectionSta": "PANEL_GRID_NOT_ONLINE", "gridConnectionPower": 0, "soc": 10}}' > /Users/Shared/vm-test/requests.log.changes
