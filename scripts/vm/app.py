@@ -2,7 +2,7 @@
 import json
 import time
 
-from auth import AGENT, allowed_item, deny_keychain
+from auth import AGENT, allowed_item, deny_keychain, forget_keys
 from tartvm import Failed, Skipped, VM
 
 
@@ -36,7 +36,9 @@ class App:
     "a smart plug of the account": (),
   }
   # What no VM can show. A person checks it on a Mac, and no result here speaks about it.
-  apart = ("the real EcoFlow server and real devices",)
+  apart = ("the real EcoFlow server and real devices", "an installation on a Mac that never had the app")
+  # Settings that the app writes by itself: another app of the VM may not count that as a change.
+  own_settings = ()
   PERMISSIONS = ()
   ACCESS, SECRET = "vm-access-key", "vm-secret-key"
   # As the app stores them: account and value of its Keychain item.
@@ -123,6 +125,10 @@ class App:
       return self.confirm()
     raise Skipped("macOS asks in the window whether the new build may read the keys. Type the password of the user of the VM there "
                   "(TART_USER_PASSWORD of .env/.env, never the one of this Mac) and choose Always Allow")
+
+  def forget(self):
+    """What the uninstall leaves and a new installation must not find. The settings are gone already."""
+    forget_keys(self.vm, self.bundle)
 
   def settings(self):
     self.open()

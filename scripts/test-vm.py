@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Tests the released EcoPub and a candidate in a disposable macOS VM, away from the Mac you work on.
+"""Tests the released EcoPub and a candidate in the macOS VM apps-shared, away from the Mac you work on.
 
   scripts/test-vm.py                      the released version, then the current commit as an update to it
   scripts/test-vm.py --candidate FILE     the same with a ZIP of bundle.sh --release or an EcoPub.app
 
-Needs Tart and a stopped VM sonoma-base. Results go to build/vm/<time>. Exit code: 0 the candidate passed,
-1 a check failed, 2 nothing was started, 3 nothing failed but the candidate was not tested in full.
+The earlier version in the VM goes first, and the candidate stays there. Needs Tart and `scripts/vm-test.sh setup`. Results go to
+build/vm/<time>-functional. Exit code: 0 the candidate passed, 1 a check failed, 2 nothing was started, 3 nothing failed but the
+candidate was not tested in full.
 """
 import argparse
 import json
@@ -17,12 +18,13 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent / "vm"))
-from tartvm import GUEST_DIR, Failed, Refused, Report, Skipped, VM, check_host, fingerprint  # noqa: E402
+import shared  # noqa: E402
+from tartvm import GUEST_DIR, Failed, NotApplicable, Refused, Skipped  # noqa: E402
+import vmtest  # noqa: E402
 from vmtest import extract, start_at_login  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -43,7 +45,7 @@ LIMITS = {
   "vm-terminal": ("Run in Terminal for an available update", "the released version is the newest one here"),
   "vm-global-server": ("the global server", "its address leads to the made-up server too, but no check chooses it"),
 }
-REQUESTS = f"{GUEST_DIR}/requests.log"
+REQUESTS, DAEMON = f"{GUEST_DIR}/requests.log", "vm-test.fake-ecoflow"
 # The made-up account of vm/fake-ecoflow.py.
 ACCESS, SECRET, CHARGE = "vm-access-key", "vm-secret-key", "EcoPub, lowest battery 73%"
 SERIALS, STATION = "VMTEST0000", "R331VMTEST000003"
@@ -207,28 +209,21 @@ def check_signature(vm):
 
 
 def check_blocked(vm, app):
-  expect(vm.run("spctl --status").text == "assessments enabled", "Gatekeeper is off in the template")
+  expect(vm.run("spctl --status").text == "assessments enabled", "Gatekeeper is off in the VM")
   opening = vm.background(f"open {APP}")
   try:
-    vm.press(GATEKEEPER, "AXButton", "OK", 30)
+    button = vm.wait_for("the warning or the app", lambda: next(
+      (name for name in ("OK", "Cancel") if vm.element(GATEKEEPER, "AXButton", name)), app.running() and "none"), 30)
+    if button != "none":
+      vm.press(GATEKEEPER, "AXButton", button)
     opening.communicate(timeout=30)
   finally:
     opening.kill()
+  if button != "OK":
+    vmtest.App(vm).quit()
+    raise NotApplicable("macOS remembers that this build was opened in the VM before, so it does not stop it")
   expect(not app.running(), "the app started although Gatekeeper showed its warning")
   return "a plain open is stopped with a warning"
-
-
-def open_past_gatekeeper(vm, app):
-  """The way of a user: Open in the context menu of Finder, then Open in the warning."""
-  vm.run(f"open -R {APP}")
-  vm.wait_element("com.apple.finder", "AXImage", "EcoPub")
-  time.sleep(1.5)
-  vm.ui("right-click", "com.apple.finder", "AXImage", "EcoPub")
-  item = vm.wait_for("Open in the context menu", lambda: next(
-    (item for item in vm.elements("com.apple.finder") if item.get("id") == "cmdOpen:" and item["w"] > 0), None))
-  vm.ui("click", item["x"] + item["w"] // 2, item["y"] + item["h"] // 2)
-  vm.press(GATEKEEPER, "AXButton", "Open")
-  vm.wait_for("the app runs", app.running)
 
 
 def check_sample_devices(vm, app):
@@ -532,30 +527,34 @@ def check_guest(vm, facts):
   return "macOS " + facts["macOS"]
 
 
-def install_stable(vm):
-  vm.run(f"brew tap ihororlovskyi/tap && brew trust --cask {CASK}", timeout=180)
-  vm.run(f"brew install --cask {CASK}", timeout=600)
-  return "brew tap, trust, install --cask"
-
-
 def start_server(vm):
-  """The name of the EcoFlow server leads to a made-up one inside the guest, so nothing reaches EcoFlow."""
+  """The name of the EcoFlow server leads to a made-up one inside the guest, so nothing reaches EcoFlow. It stays there with the app."""
   script = vm.put(ROOT / "scripts/vm/fake-ecoflow.py", "fake-ecoflow.py")
-  vm.run(f"""cd {GUEST_DIR} && umask 077 && o=/usr/bin/openssl &&
-$o req -x509 -newkey rsa:2048 -nodes -days 30 -keyout ca.key -out ca.pem -subj '/CN=EcoPub VM Test CA' \\
+  # The certificate of an earlier job is good while it is valid: each new one would be one more that the VM trusts.
+  known = vm.run(f"cd {GUEST_DIR} && test -s server.key && /usr/bin/openssl x509 -checkend 86400 -noout -in server.pem && "
+                 f"security verify-cert -c server.pem -p ssl -s {SERVER}", check=False).returncode == 0
+  if not known:
+    vm.run(f"""cd {GUEST_DIR} && umask 077 && o=/usr/bin/openssl &&
+$o req -x509 -newkey rsa:2048 -nodes -days 365 -keyout ca.key -out ca.pem -subj '/CN=EcoPub VM Test CA' \
   -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign &&
 $o req -newkey rsa:2048 -nodes -keyout server.key -out server.csr -subj /CN={SERVER} &&
-printf 'subjectAltName=DNS:{SERVER},DNS:{GLOBAL_SERVER}\\nextendedKeyUsage=serverAuth\\nbasicConstraints=CA:FALSE\\n' > server.ext &&
-$o x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 30 -extfile server.ext -out server.pem""")
-  try:
-    vm.run(f"sudo -n security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain {GUEST_DIR}/ca.pem", timeout=30)
-  except (Failed, subprocess.TimeoutExpired):
-    raise Skipped("macOS wants a password to trust the test certificate, and the script never types one")
+printf 'subjectAltName=DNS:{SERVER},DNS:{GLOBAL_SERVER}\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n' > server.ext &&
+$o x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 365 -extfile server.ext -out server.pem &&
+rm -f ca.key""")
+    try:
+      vm.run(f"sudo -n security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain {GUEST_DIR}/ca.pem", timeout=30)
+    except (Failed, subprocess.TimeoutExpired):
+      # Without this the next job would take the certificate for a trusted one only when macOS does.
+      vm.run(f"rm -f {GUEST_DIR}/server.key")
+      raise Skipped("macOS wants a password to trust the test certificate, and the script never types one")
   arguments = ["/usr/bin/python3", script, f"{GUEST_DIR}/server.pem", f"{GUEST_DIR}/server.key", REQUESTS]
   daemon = vm.write("daemon.plist", plistlib.dumps(
-    {"Label": "vm-test.fake-ecoflow", "ProgramArguments": arguments, "RunAtLoad": True, "KeepAlive": True}).decode())
-  target = "/Library/LaunchDaemons/vm-test.fake-ecoflow.plist"
-  vm.run(f"echo '127.0.0.1 {SERVER} {GLOBAL_SERVER}' | sudo -n tee -a /etc/hosts >/dev/null && sudo -n dscacheutil -flushcache && "
+    {"Label": DAEMON, "ProgramArguments": arguments, "RunAtLoad": True, "KeepAlive": True}).decode())
+  target = f"/Library/LaunchDaemons/{DAEMON}.plist"
+  # The server of an earlier job ends first: it has old states of the devices and an old list of requests.
+  vm.run(f"sudo -n launchctl bootout system/{DAEMON} 2>/dev/null; "
+         f"for i in 1 2 3 4 5 6 7 8 9 10; do sudo -n launchctl print system/{DAEMON} >/dev/null 2>&1 || break; sleep 1; done; "
+         f"sudo -n rm -f {REQUESTS} {REQUESTS}.fail && "
          f"sudo -n install -o root -g wheel -m 644 {daemon} {target} && sudo -n launchctl bootstrap system {target}")
   vm.wait_for("the made-up server answers", lambda: "signature is wrong" in vm.run(
     f"curl -s https://{SERVER}/iot-open/sign/device/list", check=False).text)
@@ -654,7 +653,7 @@ def check_installer(vm, app, source, commit, version, work):
   git(repository, "bundle", "create", "-q", str(bundle), "refs/heads/vm-test")
   path = vm.put(bundle, "source.bundle")
   clone = f"{GUEST_DIR}/eco-pub"
-  vm.run(f"git clone -q -b vm-test {path} {clone}")
+  vm.run(f"rm -rf {clone} && git clone -q -b vm-test {path} {clone}")
   vm.run(f"cd {clone} && ./install.sh", timeout=600)
   vm.wait_for("the built app runs", app.running)
   expect(app.info()["CFBundleShortVersionString"] == version, f"{app.version()} installed")
@@ -710,30 +709,26 @@ def build_candidate(candidate, source, work):
 
 
 def run(args, output, work):
-  host = check_host(args.template)
-  original = fingerprint(args.template)
   source = args.source.resolve()
   archive, info = build_candidate(args.candidate, source, work)
   version, commit = info["CFBundleShortVersionString"], find_commit(source, info.get("AppCommit", "unknown"))
   shutil.copy(archive, output / archive.name)
-  facts = {"started": time.strftime("%Y-%m-%d %H:%M:%S %z"), "host": json.dumps(host), "command": shlex.join(sys.argv),
+  facts = {"command": shlex.join(sys.argv),
            "test script commit": git(ROOT, "describe", "--always", "--dirty", "--abbrev=40", "--exclude=*"),
            "candidate archive": archive.name, "candidate full commit": commit or "not in --source",
            "candidate archive sha256": subprocess.check_output(["shasum", "-a", "256", str(archive)]).decode().split()[0]}
-  report = Report(output, facts)
-  vm = VM(args.template, f"ecopub-test-{time.strftime('%y%m%d-%H%M%S')}", output)
-  app = EcoPub(vm)
-  try:
-    vm.start()
-    report.vm, report.on_failure = vm, app.evidence
+  with shared.session(args.wait, output, facts) as (vm, report):
+    app, known = EcoPub(vm), vmtest.App(vm)
+    report.on_failure = app.evidence
+    vmtest.previous(report, vm, known)
     report.check("guest", "macOS of the VM", lambda: check_guest(vm, facts))
     report.check("candidate-paths", "candidate: no paths of this Mac", lambda: check_paths(archive, work))
-    report.check("server", "made-up EcoFlow server", lambda: start_server(vm))
-    report.check("stable-install", "stable: install with Homebrew", lambda: install_stable(vm))
+    report.check("server", "made-up EcoFlow server", lambda: start_server(vm), ["hosts"])
+    report.check("stable-install", "stable: install with Homebrew", lambda: vmtest.install_release(vm, known), ["previous", "hosts"])
     report.check("stable-version", "stable: version and commit", lambda: check_version(vm, app, facts, "stable"), ["stable-install"])
     report.check("stable-signature", "stable: signature", lambda: check_signature(vm), ["stable-install"])
     report.check("stable-gatekeeper", "stable: Gatekeeper stops the first open", lambda: check_blocked(vm, app), ["stable-install"])
-    report.check("stable-open", "stable: first open through Finder", lambda: open_past_gatekeeper(vm, app), ["stable-gatekeeper"])
+    report.check("stable-open", "stable: first open through Finder", lambda: vmtest.open_past_gatekeeper(vm, known), ["stable-install"])
     report.check("stable-samples", "stable: sample devices without keys", lambda: check_sample_devices(vm, app), ["stable-open"])
     common_checks(report, vm, app, "stable", "EcoPub is up to date.", "stable-open")
 
@@ -748,7 +743,7 @@ def run(args, output, work):
     report.check("candidate-signature", "candidate: signature", lambda: check_signature(vm), ["candidate-install"])
     report.check("candidate-settings", "candidate: settings kept by the update", lambda: check_kept(vm, before),
                  ["candidate-update", "stable-restart"])
-    report.check("candidate-open", "candidate: first open through Finder", lambda: open_past_gatekeeper(vm, app), ["candidate-install"])
+    report.check("candidate-open", "candidate: first open through Finder", lambda: vmtest.open_past_gatekeeper(vm, known), ["candidate-install"])
     report.check("candidate-keychain", "candidate: Keychain after the update",
                  lambda: check_keychain_after_update(vm, app, facts), ["candidate-open", "stable-keys"])
     report.check("candidate-samples", "candidate: sample devices without keys", lambda: check_sample_devices(vm, app),
@@ -759,22 +754,19 @@ def run(args, output, work):
     report.check("uninstall", "candidate: uninstall with Homebrew", lambda: uninstall(vm, app), ["candidate-install"])
     report.check("installer", "candidate: install.sh from a clone",
                  lambda: check_installer(vm, app, source, commit, version, work), ["uninstall"])
+    report.check("candidate-again", "candidate: installed again", lambda: vmtest.put_back(vm, known, archive), ["uninstall"])
     (output / "requests.log").write_text("".join(json.dumps(item) + "\n" for item in app.requests()))
-  finally:
-    report.vm = None
-    vm.tidy()
   for name, (title, reason) in LIMITS.items():
     report.check(name, title, lambda: skip(reason))
   facts["finished"] = time.strftime("%Y-%m-%d %H:%M:%S %z")
-  facts["template unchanged"] = fingerprint(args.template) == original
-  facts["test clone deleted"] = not vm.created
   report.save()
   counts = report.counts()
   print(", ".join(f"{count} {name}" for name, count in counts.items()) + f"\n{output}/report.md")
-  if counts["failed"] or not facts["template unchanged"] or not facts["test clone deleted"]:
+  if counts["failed"]:
     return 1
   # The released version can lack a new function, the candidate cannot.
   skipped = [item["id"] for item in report.items if item["result"] == "skipped" and not item["id"].startswith(("stable-", "vm-"))]
+  skipped += vmtest.missing(report, ("others-before", "previous", "stays", "others"))
   if skipped:
     print("NOT TESTED: " + ", ".join(skipped))
     return 3
@@ -785,20 +777,9 @@ def main():
   parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
   parser.add_argument("--candidate", default="HEAD", help="a commit, a ZIP of bundle.sh --release or an EcoPub.app")
   parser.add_argument("--source", type=Path, default=ROOT, help="the clone that holds the commit of the candidate")
-  parser.add_argument("--template", default="sonoma-base", help="the clean VM, only ever cloned")
-  args = parser.parse_args()
+  parser.add_argument("--wait", type=float, default=0, metavar="MINUTES", help="wait for the turn, and while another VM runs")
   signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-  output = ROOT / "build/vm" / time.strftime("%Y%m%d-%H%M%S")
-  output.mkdir(parents=True)
-  work = Path(tempfile.mkdtemp(prefix="ecopub-vm."))
-  try:
-    return run(args, output, work)
-  except Refused as reason:
-    print(f"Not started: {reason}", file=sys.stderr)
-    return 2
-  finally:
-    shutil.rmtree(work, ignore_errors=True)
-    shutil.rmtree(output / ".tools", ignore_errors=True)
+  return vmtest.job(run, parser.parse_args(), "functional")
 
 
 if __name__ == "__main__":

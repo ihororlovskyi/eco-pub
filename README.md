@@ -149,7 +149,7 @@ swift run efbr                 # your account once keys are stored
 swift run efbr --snapshot docs/screenshot.png
 scripts/bundle.sh              # build/EcoPub.app
 scripts/bundle.sh --release    # build/release/EcoPub-v<version>.zip
-scripts/vm-test.sh run         # installs, updates and removes the app in a disposable macOS VM
+scripts/vm-test.sh run         # installs, updates and removes the app in a macOS VM
 scripts/vm-test.sh functional  # uses the app there, with a made-up account
 ```
 
