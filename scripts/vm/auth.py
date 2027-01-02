@@ -30,7 +30,8 @@ def allowed_item(vm, service, account, value, app):
 security create-keychain -p '' {keychain}
 security set-keychain-settings {keychain}
 security unlock-keychain -p '' {keychain}
-security list-keychains -d user | xargs security list-keychains -d user -s {keychain}
+others=$(security list-keychains -d user)
+echo "$others" | xargs security list-keychains -d user -s {keychain}
 security add-generic-password -s '{service}' -a '{account}' -X {value.encode().hex()} -T '{app}' {keychain}
 hash=$(codesign -dvvv '{app}' 2>&1 | sed -n 's/^CDHash=//p')
 security set-generic-password-partition-list -S "cdhash:$hash" -s '{service}' -a '{account}' -k '' {keychain} >/dev/null""")
