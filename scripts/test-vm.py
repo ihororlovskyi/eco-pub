@@ -722,7 +722,7 @@ def run(args, output, work):
   with shared.session(args.wait, output, facts) as (vm, report):
     app, known = EcoPub(vm), vmtest.App(vm)
     report.on_failure = app.evidence
-    vmtest.keep(report, vm, known, archive)
+    vmtest.keep(report, vm, archive)
     vmtest.previous(report, vm, known)
     report.check("guest", "macOS of the VM", lambda: check_guest(vm, facts))
     report.check("candidate-paths", "candidate: no paths of this Mac", lambda: check_paths(archive, work))
