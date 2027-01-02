@@ -155,7 +155,7 @@ import Testing
     let on = Outlet(id: .ac1, isOn: true, watts: 200)
     var device = DeviceSnapshot(sn: "BK11", name: "a", online: true, kind: .streamWithTwoOutlets,
                                 batteryPercent: 51, outlets: [on, Outlet(id: .ac2, isOn: true, watts: 40)])
-    // The charge belongs to the whole system, so the row of one battery does not show it.
+    // The charge of the whole system is not the one of this battery.
     #expect(StatusMenu.reading(for: device).isEmpty)
     #expect(StatusMenu.problem(of: device) == nil)
     var station = DeviceSnapshot(sn: "R331", name: "b", online: true, kind: .powerStation, batteryPercent: 99, outlets: [])
@@ -165,10 +165,11 @@ import Testing
     station.inputWatts = 123
     #expect(StatusMenu.reading(for: station) == "99% · 123 W in · 92 W out")
     station.inputWatts = nil
-    let system = StreamSystem(id: "BK11", batteryPercent: 77, inputWatts: 4279.3, outputWatts: 366)
-    #expect(StatusMenu.reading(for: system) == "77% · 4279 W in · 366 W out")
     device.inputWatts = 2138.4
     #expect(StatusMenu.reading(for: device) == "2138 W in")
+    device.ownPercent = 77.4
+    device.outputWatts = 366
+    #expect(StatusMenu.reading(for: device) == "77% · 2138 W in · 366 W out")
     station.batteryPercent = nil
     #expect(StatusMenu.reading(for: station) == "92 W out" && StatusMenu.problem(of: station) == "no data")
     device.isUnsupported = true
@@ -215,6 +216,39 @@ import Testing
       #expect(reopened.deviceBoxes.map(\.state) == [.on, .off, .on])
       reopened.deviceBoxes[1].performClick(nil)
       #expect(names(next).count == 3 && next.menuBarLevel == 51)
+    }
+  }
+
+  @Test func draggedDeviceKeepsItsPlace() async throws {
+    try await withDefaults("order") { defaults in
+      let api = MockAPI(), model = account(api, defaults: defaults)
+      await model.refresh()
+      let form = form(model)
+      #expect(form.deviceList.numberOfRows == 3)
+      // The places between the rows are counted with the dragged one.
+      #expect(form.moveDevice(from: 0, to: 3))
+      #expect(names(model) == ["STREAM 1", "STREAM 2", "STREAM 0"])
+      #expect(form.deviceBoxes.map { $0.accessibilityLabel() } == ["Show STREAM 1", "Show STREAM 2", "Show STREAM 0"])
+      #expect(form.moveDevice(from: 2, to: 1))
+      #expect(names(model) == ["STREAM 1", "STREAM 0", "STREAM 2"])
+      // Dropped where it was.
+      #expect(form.moveDevice(from: 1, to: 1) && form.moveDevice(from: 1, to: 2))
+      #expect(names(model) == ["STREAM 1", "STREAM 0", "STREAM 2"])
+      #expect(!form.moveDevice(from: 7, to: 0))
+      // The same through VoiceOver.
+      let up = try #require(form.deviceBoxes[1].accessibilityCustomActions()?.first)
+      #expect(up.handler?() == true)
+      #expect(names(model) == ["STREAM 0", "STREAM 1", "STREAM 2"])
+      #expect(form.deviceBoxes[0].accessibilityCustomActions()?.first?.handler?() == false)
+      #expect(form.moveDevice(from: 2, to: 0))
+      // The order survives a refresh and a restart, a new device comes last, and no serial number is saved.
+      await api.addStation(20)
+      await model.refresh()
+      #expect(names(model) == ["STREAM 2", "STREAM 0", "STREAM 1", "Garage"])
+      let next = account(api, defaults: defaults)
+      await next.refresh()
+      #expect(names(next) == ["STREAM 2", "STREAM 0", "STREAM 1", "Garage"])
+      #expect(defaults.stringArray(forKey: AppModel.orderKey)?.contains { $0.contains("MOCK") } == false)
     }
   }
 

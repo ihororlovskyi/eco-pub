@@ -61,7 +61,7 @@ import Testing
     await model.refresh()
     #expect(model.menuBarLevel == shown)
     #expect(model.devices.filter(\.kind.isStreamBattery).map(\.batteryPercent) == [charge, charge, charge])
-    #expect(model.devices.allSatisfy { StatusMenu.reading(for: $0).isEmpty })
+    #expect(model.devices.allSatisfy { !StatusMenu.reading(for: $0).contains("%") })
   }
 
   @Test func systemWithoutAReadableMainDeviceHasNoLevel() async {

@@ -36,6 +36,11 @@ public actor DemoAPI: EcoFlowAPI {
 
   public func allQuotas(sn: String) async throws -> [String: JSONValue] { quotas[sn] ?? [:] }
 
+  public func reports(of serials: [String]) async -> [String: [String: JSONValue]] {
+    ["BK11DEMO00000001": ["soc": .number(91), "gridConnectionSta": .string("PANEL_GRID_IN")],
+     "BK12DEMO00000002": ["soc": .number(83), "gridConnectionSta": .string("PANEL_GRID_IN")]]
+  }
+
   public func mainSerial(sn: String) async throws -> String { "BK11DEMO00000001" }
 
   public func setOutlet(sn: String, kind: DeviceKind, outlet: OutletID, on: Bool) async throws {

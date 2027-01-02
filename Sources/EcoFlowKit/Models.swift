@@ -67,6 +67,9 @@ public enum DeviceKind: String, Equatable, Sendable {
   }
 
   public var hasBattery: Bool { isStreamBattery || self == .powerStation }
+
+  /// Known from the serial number alone, before anything is read.
+  static func isStreamBattery(sn: String) -> Bool { sn.hasPrefix("BK") && !sn.hasPrefix("BK01") }
 }
 
 public enum OutletID: String, CaseIterable, Sendable {
@@ -127,15 +130,19 @@ public struct DeviceSnapshot: Equatable, Identifiable, Sendable {
   public var name: String
   public var online: Bool
   public var kind: DeviceKind
-  /// The charge of a power station, or of the whole STREAM system: the Open API gives none
-  /// for a single STREAM battery.
+  /// The charge of a power station, or of the whole STREAM system.
   public var batteryPercent: Double?
+  /// The charge of this very STREAM battery, which only the battery itself reports.
+  public var ownPercent: Double?
+  /// Whether the plug of a STREAM battery has power from the wall.
+  public var hasWallPower: Bool?
   /// The STREAM system this battery belongs to, when its main device was read.
   public var system: StreamSystem?
   /// The power that enters a power station, or a STREAM battery through its plug. It includes
   /// what goes on to the outlets.
   public var inputWatts: Double?
-  /// The power all outputs of a power station give together, or a STREAM battery through its plug.
+  /// The power all outputs of a device give together. A STREAM battery gives it through its outlets and
+  /// its plug.
   public var outputWatts: Double?
   /// The AC charging limit in watts, only for a model whose limit can be changed.
   public var chargeLimit: Int?
@@ -145,6 +152,12 @@ public struct DeviceSnapshot: Equatable, Identifiable, Sendable {
   public var isCharging: Bool {
     kind.isStreamBattery ? system?.isCharging ?? false : gains(input: inputWatts, output: outputWatts)
   }
+  /// What a STREAM battery says itself: it can rest or discharge while the others of the system charge.
+  var reportedCharging: Bool?
+  /// The charge of this device alone.
+  public var charge: Double? { kind.isStreamBattery ? ownPercent : batteryPercent }
+  /// This device alone is charging.
+  public var chargesItself: Bool { reportedCharging ?? gains(input: inputWatts, output: outputWatts) }
   /// The device is connected but its values could not be read.
   public var readFailed = false
   /// EcoFlow does not give the values of this device to the Open API.

@@ -23,6 +23,7 @@ class App:
     "outlet off and on": ("candidate-outlet",),
     "charging limit of a DELTA 2": ("candidate-limit",),
     "device left out of the menu": ("candidate-hidden",),
+    "order of the devices": ("candidate-order",),
     "tabs and keyboard of Settings": ("candidate-tabs",),
     "percentage left out of the icon": ("candidate-percentage",),
     "server error": ("candidate-error",),
@@ -32,6 +33,7 @@ class App:
     "state after a restart": ("candidate-restart",),
     "Always Allow in the Keychain question after an update": ("vm-keychain-allow",),
     "Run in Terminal for an update": ("vm-terminal",),
+    "messages about wall power and a low battery": ("vm-notifications",),
     "the global server": ("vm-global-server",),
     "a smart plug of the account": (),
   }

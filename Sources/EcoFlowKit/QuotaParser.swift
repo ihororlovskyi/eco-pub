@@ -18,8 +18,10 @@ public enum QuotaParser {
     return .other
   }
 
-  /// The charge of a STREAM battery is not known here: it comes from the main device of the system.
-  public static func snapshot(device: DeviceListItem, quotas: [String: JSONValue]) -> DeviceSnapshot {
+  /// `reports` is what a STREAM battery sent on its own: `quota/all` lacks these values. The charge of the
+  /// system is not known here, it comes from its main device.
+  public static func snapshot(device: DeviceListItem, quotas: [String: JSONValue],
+                              reports: [String: JSONValue] = [:]) -> DeviceSnapshot {
     let kind = kind(sn: device.sn, product: device.productName, quotas: quotas)
     var outlets: [Outlet] = []
     var charge: Double?, input: Double?, output: Double?, limit: Int?
@@ -35,9 +37,11 @@ public enum QuotaParser {
       if let plug = power(quotas["gridConnectionPower"]) {
         if plug > 0 { output = plug } else { input = -plug }
       }
+      let watts = ["powGetSchuko1", "powGetSchuko2"].map { positivePower(quotas[$0] ?? reports[$0]) }
+      if watts.contains(where: { $0 != nil }) { output = watts.reduce(output ?? 0) { $0 + ($1 ?? 0) } }
       if kind == .streamWithTwoOutlets {
-        add(.ac1, "relay2Onoff", watts: quotas["powGetSchuko1"]?.double)
-        add(.ac2, "relay3Onoff", watts: quotas["powGetSchuko2"]?.double)
+        add(.ac1, "relay2Onoff", watts: watts[0])
+        add(.ac2, "relay3Onoff", watts: watts[1])
       } else if kind == .streamWithOneOutlet {
         add(.ac, "relay2Onoff", watts: nil)
       }
@@ -65,7 +69,27 @@ public enum QuotaParser {
     snapshot.inputWatts = input
     snapshot.outputWatts = output
     snapshot.chargeLimit = limit
+    if kind.isStreamBattery {
+      snapshot.ownPercent = ownLevel(reports)
+      snapshot.hasWallPower = wallPower(reports["gridConnectionSta"])
+      // 0 rests, 1 discharges, 2 charges.
+      snapshot.reportedCharging = reports["bmsChgDsgState"]?.double.map { $0 == 2 }
+    }
     return snapshot
+  }
+
+  /// A model can leave one of these fields at 0, so a zero counts only when no other field has a charge.
+  private static func ownLevel(_ reports: [String: JSONValue]) -> Double? {
+    let levels = ["f32ShowSoc", "bmsBattSoc", "soc"].compactMap { level(reports[$0]) }
+    return levels.first { $0 > 0 } ?? levels.first
+  }
+
+  private static func wallPower(_ state: JSONValue?) -> Bool? {
+    switch state?.string {
+    case "PANEL_GRID_IN", "PANEL_FEED_GRID", "1", "3": return true
+    case "PANEL_GRID_NOT_ONLINE", "2": return false
+    default: return nil
+    }
   }
 
   /// The whole STREAM system, from the answer of its main device.

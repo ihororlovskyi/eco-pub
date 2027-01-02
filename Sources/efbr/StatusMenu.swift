@@ -67,10 +67,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     if visible.isEmpty, !model.devices.isEmpty {
       menu.addItem(noteItem("All devices are hidden. Choose them in Settings…"))
     }
-    let systems = model.streamSystems
-    for system in systems { menu.addItem(systemItem(system, isOnly: systems.count == 1)) }
     for (index, device) in visible.enumerated() {
-      menu.addItem(deviceItem(device, hasDivider: index > 0 || !systems.isEmpty))
+      menu.addItem(deviceItem(device, hasDivider: index > 0))
       if let limit = device.chargeLimit { menu.addItem(chargeLimitItem(device, limit: limit)) }
     }
     if let error = model.lastError { menu.addItem(noteItem(error, color: .systemRed)) }
@@ -209,20 +207,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     return badge
   }
 
-  /// The line under the name of a device. The power of an outlet is on its button, and the charge
-  /// of a STREAM system is in a row of its own: it belongs to no single battery.
+  /// The line under the name of a device. The power of an outlet is on its button.
   static func reading(for device: DeviceSnapshot) -> String {
     if device.kind == .smartPlug { return "Smart plug" }
-    return reading(charge: device.kind == .powerStation ? device.batteryPercent : nil,
-                   input: device.inputWatts, output: device.outputWatts)
-  }
-
-  static func reading(for system: StreamSystem) -> String {
-    reading(charge: system.batteryPercent, input: system.inputWatts, output: system.outputWatts)
-  }
-
-  private static func reading(charge: Double?, input: Double?, output: Double?) -> String {
-    let parts = [(charge, "%"), (input, " W in"), (output, " W out")]
+    let parts = [(device.charge, "%"), (device.inputWatts, " W in"), (device.outputWatts, " W out")]
     return parts.compactMap { value, unit in value.map { "\(Int($0.rounded()))\(unit)" } }.joined(separator: " · ")
   }
 
@@ -232,9 +220,37 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     return device.readFailed || (device.kind == .powerStation && device.batteryPercent == nil) ? "no data" : nil
   }
 
-  private static func symbol(for device: DeviceSnapshot) -> String? {
-    if device.kind == .smartPlug { return "powerplug" }
-    return device.kind == .powerStation ? device.batteryPercent.map(symbol(charge:)) : nil
+  private static func image(for device: DeviceSnapshot) -> NSImage? {
+    if device.kind == .smartPlug { return image("powerplug") }
+    guard let charge = device.charge, let battery = image(symbol(charge: charge), size: 13) else { return nil }
+    return device.chargesItself ? charging(battery) : battery
+  }
+
+  private static func image(_ symbol: String, size: CGFloat = 11) -> NSImage? {
+    NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+      .withSymbolConfiguration(.init(pointSize: size, weight: .regular))
+  }
+
+  /// The battery with a bolt inside, as in the menu bar of macOS: the system has such a symbol only for a
+  /// full battery.
+  private static func charging(_ battery: NSImage) -> NSImage {
+    guard let bolt = image("bolt.fill", size: 10) else { return battery }
+    let size = NSSize(width: battery.size.width, height: max(battery.size.height, bolt.size.height + 2))
+    let image = NSImage(size: size, flipped: false) { _ in
+      battery.draw(in: NSRect(x: 0, y: (size.height - battery.size.height) / 2, width: battery.size.width, height: battery.size.height))
+      // The contact at the right end is no part of the body.
+      let place = NSRect(x: (size.width - 2 - bolt.size.width) / 2, y: (size.height - bolt.size.height) / 2,
+                         width: bolt.size.width, height: bolt.size.height)
+      // A gap around the bolt keeps it apart from the charge.
+      for angle in stride(from: 0, to: 2 * Double.pi, by: .pi / 8) {
+        bolt.draw(in: place.offsetBy(dx: 0.8 * cos(angle), dy: 0.8 * sin(angle)), from: .zero, operation: .destinationOut, fraction: 1)
+      }
+      bolt.draw(in: place)
+      return true
+    }
+    image.isTemplate = true
+    image.accessibilityDescription = "charging"
+    return image
   }
 
   private static func symbol(charge battery: Double) -> String {
@@ -248,7 +264,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
   }
 
   /// A name with its readings under it.
-  private func textStack(_ title: String, symbol: String?, reading: String, problem: String? = nil) -> NSStackView {
+  private func textStack(_ title: String, image: NSImage?, reading: String, problem: String? = nil) -> NSStackView {
     let name = Views.label(title, size: 13)
     name.font = .systemFont(ofSize: 13, weight: .medium)
     name.lineBreakMode = .byTruncatingTail
@@ -257,9 +273,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     name.widthAnchor.constraint(lessThanOrEqualToConstant: 170).isActive = true
 
     var details: [NSView] = []
-    if let symbol,
-       let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-         .withSymbolConfiguration(.init(pointSize: 11, weight: .regular)) {
+    if let image {
       let view = NSImageView(image: image)
       view.contentTintColor = .secondaryLabelColor
       details.append(view)
@@ -273,18 +287,6 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     text.alignment = .leading
     text.spacing = 2
     return text
-  }
-
-  /// The charge and power of a whole STREAM system, above its batteries.
-  private func systemItem(_ system: StreamSystem, isOnly: Bool) -> NSMenuItem {
-    let main = model.devices.first { $0.sn == system.id }?.name
-    let title = isOnly ? "STREAM system" : "System of \(main ?? "STREAM")"
-    let reading = Self.reading(for: system)
-    let text = textStack(title, symbol: system.batteryPercent.map(Self.symbol(charge:)), reading: reading,
-                         problem: system.batteryPercent == nil ? "no data" : nil)
-    let item = viewItem(MenuRowView(views: [text, spacer()], height: 46))
-    item.setAccessibilityLabel("\(title) \(reading)")
-    return item
   }
 
   /// What a choice of the submenu was drawn from, like `OutletClick`.
@@ -316,7 +318,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
   }
 
   private func deviceItem(_ device: DeviceSnapshot, hasDivider: Bool) -> NSMenuItem {
-    let text = textStack(device.name, symbol: Self.symbol(for: device), reading: Self.reading(for: device),
+    let text = textStack(device.name, image: Self.image(for: device), reading: Self.reading(for: device),
                          problem: Self.problem(of: device))
     text.alphaValue = device.online ? 1 : 0.55
 

@@ -10,7 +10,7 @@ the working name `efbr`.
 
 ![EcoPub menu in demo mode](docs/screenshot.png)
 
-Status: 0.0.2. Reading and switching are built on the official EcoFlow IoT Open API.
+Status: 0.0.3. Reading and switching are built on the official EcoFlow IoT Open API.
 Both have been checked with a real STREAM system of several batteries, reading also with
 a DELTA 2 and a RIVER 2 Pro, and the charging limit with a DELTA 2.
 
@@ -106,13 +106,22 @@ Click the barrel in the menu bar to see your devices. It shows:
 
 | Text | Meaning |
 | --- | --- |
-| `64% · 840 W in · 45 W out` | charge of a DELTA, a RIVER or the whole STREAM system, the power that enters it and the power it gives |
-| `620 W in` | power through the plug of one STREAM battery, with what goes on to its outlets |
+| `64% · 840 W in · 45 W out` | charge of this device, the power that enters it and the power it gives |
+| `620 W in` | a STREAM battery that has not sent its charge yet: this can take two minutes after the start |
 | `offline` | EcoFlow says that the device is not connected |
 | `no data` | connected, but its values could not be read |
 | `not available in API` | EcoFlow does not open this device to the API |
 
-**Settings…** -> **Devices** has a checkbox for every device. One switched off there
+A bolt inside the battery means that this device is charging.
+
+EcoPub sends two messages, which macOS asks you to allow after you have saved the keys:
+
+1. STREAM devices have lost power from the wall: how many and which ones. It comes when EcoFlow knows it, and a
+   device that was without this power from the start is not counted.
+2. A device with a battery is down to 10% and is not charging, also one left out of the menu.
+
+**Settings…** -> **Devices** has a checkbox for every device. Drag the devices there to change their order in
+the menu. One switched off there
 is left out of the menu and of the charge in the menu bar. EcoPub still reads it, because it can
 be the device that knows the charge of a STREAM system. New devices are shown.
 
@@ -125,11 +134,10 @@ it is off, the icon is gray, no device is read and no command is sent. The outle
 
 ## Limits
 
-1. The API gives one charge for a whole STREAM system, not one for each battery. EcoPub shows it
-   in the menu bar and in the **STREAM system** row, not under the names of the
-   batteries. The powers of the batteries do not add up to the one of the system when one battery is
-   plugged into another.
-2. The charge comes from the main device of the system. While that one is offline or gives no
+1. The menu bar shows the charge of a whole STREAM system, and the rows the one of each battery. The batteries
+   send theirs over MQTT, port 8883: in a network that closes this port the rows show only the power through the
+   plug, and EcoPub sends no message about wall power or a low STREAM battery.
+2. The charge in the menu bar comes from the main device of the system. While that one is offline or gives no
    answer, the menu bar shows no number.
 3. Which devices the API opens is up to EcoFlow. One with `not available in API` can still work
    in the EcoFlow app; EcoPub cannot read or switch it.
@@ -162,11 +170,14 @@ The last two need [Tart](https://tart.run) and leave your Mac and your account a
    `GET /iot-open/sign/device/quota/all` is read for each online device every 60 seconds
    and on **Refresh**. The charge of a STREAM system comes from its main device, which
    `GET /iot-open/sign/device/system/main/sn` names.
-2. A STREAM outlet switch sends `PUT /iot-open/sign/device/quota` with
+2. A STREAM battery reports its own charge, the power of its outlets and the state of its plug only over MQTT.
+   `GET /iot-open/sign/certification` gives the address and the password, which EcoPub keeps in memory. It
+   listens to `/open/<account>/<serial number>/quota` and sends nothing there.
+3. A STREAM outlet switch sends `PUT /iot-open/sign/device/quota` with
    `cfgRelay2Onoff` (AC1) or `cfgRelay3Onoff` (AC2) to that device's own serial number; a
    smart plug switch sends `WN511_SOCKET_SET_PLUG_SWITCH_MESSAGE`.
-3. The charging limit of a DELTA 2 is sent as `acChgCfg` with `chgWatts`.
-4. Every request is signed with HMAC-SHA256 as the platform documents.
+4. The charging limit of a DELTA 2 is sent as `acChgCfg` with `chgWatts`.
+5. Every request is signed with HMAC-SHA256 as the platform documents.
 
 The API client lives in `Sources/EcoFlowKit` behind the `EcoFlowAPI` protocol; the demo
 implements the same protocol.

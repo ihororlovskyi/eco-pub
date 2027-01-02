@@ -9,6 +9,8 @@ final class AppModel {
   static let enabledKey = "enabled"
   static let hiddenKey = "hiddenDevices"
   static let percentageKey = "showsPercentage"
+  static let orderKey = "deviceOrder"
+  static let feedNameKey = "feedName"
   static let unreadableKeysMessage = "Couldn’t read the keys from Keychain. Showing sample devices."
 
   /// Switched off, the app reads no device and sends no command.
@@ -18,6 +20,8 @@ final class AppModel {
   private(set) var devices: [DeviceSnapshot] = []
   /// Fingerprints of the devices left out of the menu. A new device is shown until it is hidden.
   private var hidden: Set<String>
+  /// Fingerprints of the devices in the order the user gave them. A new device comes after them.
+  private var order: [String]
   private(set) var isDemo: Bool
   private(set) var isLoading = false
   private(set) var lastError: String?
@@ -43,6 +47,8 @@ final class AppModel {
   private let defaults: UserDefaults
   private let makeClient: (Credentials) -> EcoFlowAPI
   private let settleDelay: Duration?
+  private let notifier: Notifier?
+  private var watch = PowerWatch()
   private var pollTask: Task<Void, Never>?
 
   /// Reads the store once: every further read of the Keychain item may prompt the user.
@@ -52,15 +58,19 @@ final class AppModel {
     startPolling: Bool = true,
     settleDelay: Duration? = nil,
     defaults: UserDefaults = .standard,
-    makeClient: @escaping (Credentials) -> EcoFlowAPI = { OpenAPIClient(credentials: $0) }
+    notifier: Notifier? = nil,
+    makeClient: ((Credentials) -> EcoFlowAPI)? = nil
   ) {
     self.store = store
+    self.notifier = notifier
+    let makeClient = makeClient ?? { OpenAPIClient(credentials: $0, feed: DeviceFeed(clientID: Self.feedName(in: defaults))) }
     self.makeClient = makeClient
     self.settleDelay = settleDelay
     self.defaults = defaults
     isEnabled = defaults.object(forKey: Self.enabledKey) as? Bool ?? true
     showsPercentage = defaults.object(forKey: Self.percentageKey) as? Bool ?? true
     hidden = Set(defaults.stringArray(forKey: Self.hiddenKey) ?? [])
+    order = defaults.stringArray(forKey: Self.orderKey) ?? []
     skippedStore = forceDemo
     let stored = forceDemo ? .none : store.read()
     if case .found(let credentials) = stored {
@@ -100,8 +110,33 @@ final class AppModel {
     defaults.set(hidden.sorted(), forKey: Self.hiddenKey)
   }
 
+  /// Moves a device to a place counted without it, as in the list of Settings and the menu.
+  func move(sn: String, to index: Int) {
+    guard let from = devices.firstIndex(where: { $0.sn == sn }) else { return }
+    let device = devices.remove(at: from)
+    devices.insert(device, at: min(max(index, 0), devices.count))
+    let shown = devices.map { Self.fingerprint($0.sn) }
+    // A device missing now, like one of another account, keeps its place among those behind the others.
+    order = shown + order.filter { !shown.contains($0) }
+    defaults.set(order, forKey: Self.orderKey)
+  }
+
+  private func ordered(_ snapshots: [DeviceSnapshot]) -> [DeviceSnapshot] {
+    let places = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
+    return snapshots.enumerated().map { (places[Self.fingerprint($1.sn)] ?? order.count + $0, $1) }
+      .sorted { $0.0 < $1.0 }.map(\.1)
+  }
+
+  /// EcoFlow accepts ten names of a listener a day, so this Mac keeps one.
+  private static func feedName(in defaults: UserDefaults) -> String {
+    if let name = defaults.string(forKey: feedNameKey) { return name }
+    let name = "EcoPub-\(UUID().uuidString)"
+    defaults.set(name, forKey: feedNameKey)
+    return name
+  }
+
   /// Serial numbers are never written to a file.
-  private static func fingerprint(_ sn: String) -> String {
+  static func fingerprint(_ sn: String) -> String {
     SHA256.hash(data: Data(sn.utf8)).map { String(format: "%02x", $0) }.joined()
   }
 
@@ -129,13 +164,6 @@ final class AppModel {
       $0.kind == .other ? $0.readFailed : $0.kind.hasBattery && !$0.isUnsupported && $0.batteryPercent == nil
     }) else { return nil }
     return online.filter { $0.batteryPercent != nil }.min { $0.batteryPercent! < $1.batteryPercent! }
-  }
-
-  /// The STREAM systems of the batteries in the menu.
-  var streamSystems: [StreamSystem] {
-    visibleDevices.compactMap(\.system).reduce(into: []) { known, system in
-      if !known.contains(where: { $0.id == system.id }) { known.append(system) }
-    }
   }
 
   /// An AC outlet of a connected STREAM battery in the menu is off. The last known state counts
@@ -179,7 +207,11 @@ final class AppModel {
     do {
       let snapshots = try await read.value
       guard request == latestRefresh else { return }
-      devices = snapshots
+      devices = ordered(snapshots)
+      if !isDemo {
+        notifier?.prepare()
+        for alert in watch.alerts(for: devices) { notifier?.show(alert) }
+      }
       for (key, command) in pending where request < command.confirmingRefresh {
         show(command.shown, key: key)
       }
@@ -307,6 +339,7 @@ final class AppModel {
 
   private func switchAccount(to client: EcoFlowAPI, demo: Bool) {
     dropReadings()
+    watch = PowerWatch()
     api = client
     isDemo = demo
     lastError = nil
@@ -317,6 +350,7 @@ final class AppModel {
     latestRefresh += 1
     for read in reads.values { read.cancel() }
     for command in commands.values { command.cancel() }
+    Task { [api] in await api.stop() }
     commands = [:]
     devices = []
     pending = [:]
