@@ -243,6 +243,7 @@ private final class Clock: @unchecked Sendable {
     #expect(device.batteryPercent == nil)
     // Feeding the home through its plug too.
     #expect(battery(["powGetSchuko1": .number(118)], ["gridConnectionPower": .number(200)]).outputWatts == 318)
+    #expect(battery(["powGetSchuko1": .number(118)], ["powGetSchuko1": .null]).outputWatts == 118)
     #expect(battery([:], ["gridConnectionPower": .number(-620)]).outputWatts == nil)
   }
 

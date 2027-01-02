@@ -37,7 +37,7 @@ public enum QuotaParser {
       if let plug = power(quotas["gridConnectionPower"]) {
         if plug > 0 { output = plug } else { input = -plug }
       }
-      let watts = ["powGetSchuko1", "powGetSchuko2"].map { positivePower(quotas[$0] ?? reports[$0]) }
+      let watts = ["powGetSchuko1", "powGetSchuko2"].map { positivePower(quotas[$0]) ?? positivePower(reports[$0]) }
       if watts.contains(where: { $0 != nil }) { output = watts.reduce(output ?? 0) { $0 + ($1 ?? 0) } }
       if kind == .streamWithTwoOutlets {
         add(.ac1, "relay2Onoff", watts: watts[0])
