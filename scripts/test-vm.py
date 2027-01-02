@@ -547,7 +547,9 @@ rm -f ca.key""")
       # Without this the next job would take the certificate for a trusted one only when macOS does.
       vm.run(f"rm -f {GUEST_DIR}/server.key")
       raise Skipped("macOS wants a password to trust the test certificate, and the script never types one")
-  arguments = ["/usr/bin/python3", script, f"{GUEST_DIR}/server.pem", f"{GUEST_DIR}/server.key", REQUESTS]
+  # It stays in the VM and runs as root, so nobody else may change it.
+  program = f"/Library/PrivilegedHelperTools/{DAEMON}.py"
+  arguments = ["/usr/bin/python3", program, f"{GUEST_DIR}/server.pem", f"{GUEST_DIR}/server.key", REQUESTS]
   daemon = vm.write("daemon.plist", plistlib.dumps(
     {"Label": DAEMON, "ProgramArguments": arguments, "RunAtLoad": True, "KeepAlive": True}).decode())
   target = f"/Library/LaunchDaemons/{DAEMON}.plist"
@@ -555,6 +557,8 @@ rm -f ca.key""")
   vm.run(f"sudo -n launchctl bootout system/{DAEMON} 2>/dev/null; "
          f"for i in 1 2 3 4 5 6 7 8 9 10; do sudo -n launchctl print system/{DAEMON} >/dev/null 2>&1 || break; sleep 1; done; "
          f"sudo -n rm -f {REQUESTS} {REQUESTS}.fail && "
+         f"sudo -n install -d -o root -g wheel -m 755 /Library/PrivilegedHelperTools && "
+         f"sudo -n install -o root -g wheel -m 644 {script} {program} && "
          f"sudo -n install -o root -g wheel -m 644 {daemon} {target} && sudo -n launchctl bootstrap system {target}")
   vm.wait_for("the made-up server answers", lambda: "signature is wrong" in vm.run(
     f"curl -s https://{SERVER}/iot-open/sign/device/list", check=False).text)
