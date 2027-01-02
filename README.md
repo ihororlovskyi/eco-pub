@@ -110,7 +110,6 @@ Click the barrel in the menu bar to see your devices. It shows:
 | `620 W in` | a STREAM battery that has not sent its charge yet: this can take two minutes after the start |
 | `offline` | EcoFlow says that the device is not connected |
 | `no data` | connected, but its values could not be read |
-| `not available in API` | EcoFlow does not open this device to the API |
 
 A bolt inside the battery means that this device is charging.
 
@@ -139,8 +138,9 @@ it is off, the icon is gray, no device is read and no command is sent. The outle
    plug, and EcoPub sends no message about wall power or a low STREAM battery.
 2. The charge in the menu bar comes from the main device of the system. While that one is offline or gives no
    answer, the menu bar shows no number.
-3. Which devices the API opens is up to EcoFlow. One with `not available in API` can still work
-   in the EcoFlow app; EcoPub cannot read or switch it.
+3. Which devices the API opens is up to EcoFlow. The others are not in the menu, and **Settings…** ->
+   **Devices** marks them `Not available in the EcoFlow API`. They can still work in the EcoFlow app; EcoPub
+   cannot read or switch them.
 4. A DELTA or RIVER open to the API shows its charge and power; EcoPub does not switch its
    outlets. The charging limit can be set only on a DELTA 2, and its Optimized and Quiet modes are only
    in the EcoFlow app. Its charge reaches the menu bar only when the menu has no STREAM battery that the

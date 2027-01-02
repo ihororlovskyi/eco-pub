@@ -162,6 +162,10 @@ public struct DeviceSnapshot: Equatable, Identifiable, Sendable {
   public var readFailed = false
   /// EcoFlow does not give the values of this device to the Open API.
   public var isUnsupported = false
+  /// Nothing to show or switch. A STREAM battery whose system charge is refused can still have its outlets.
+  public var isClosed: Bool {
+    isUnsupported && outlets.isEmpty && charge == nil && inputWatts == nil && outputWatts == nil
+  }
 
   public init(sn: String, name: String, online: Bool, kind: DeviceKind, batteryPercent: Double?, outlets: [Outlet]) {
     self.sn = sn

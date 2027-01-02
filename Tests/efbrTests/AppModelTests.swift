@@ -93,8 +93,7 @@ import Testing
     await model.refresh()
     #expect(model.menuBarLevel == 76)
     let closed = try #require(model.devices.first { $0.sn == "BK11MOCK1" })
-    #expect(StatusMenu.problem(of: closed) == "not available in API")
-    #expect(StatusMenu.reading(for: closed).isEmpty)
+    #expect(closed.isClosed && !model.visibleDevices.contains { $0.sn == closed.sn })
   }
 
   @Test func microinverterDoesNotHideTheLevel() async throws {

@@ -20,6 +20,7 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate, NSToolbarDelegate, NS
   private static let fieldWidth: CGFloat = 230
   private static let deviceRowHeight: CGFloat = 28
   private static let deviceListInset: CGFloat = 6
+  static let closedNote = "Not available in the EcoFlow API"
   /// A longer list scrolls; the half row shows that there is more.
   private static let visibleDeviceRows: CGFloat = 8.5
 
@@ -52,7 +53,7 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate, NSToolbarDelegate, NS
   private(set) lazy var window: NSWindow = makeWindow()
 
   private struct ListedDevice: Equatable {
-    let sn: String, name: String
+    let sn: String, name: String, isClosed: Bool
   }
 
   init(model: AppModel, loginItem: LoginItem) {
@@ -91,7 +92,7 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate, NSToolbarDelegate, NS
   /// takes neither the focus nor the scroll position.
   func showDevices() {
     let devices = model.devices
-    let listed = devices.map { ListedDevice(sn: $0.sn, name: $0.name) }
+    let listed = devices.map { ListedDevice(sn: $0.sn, name: $0.name, isClosed: $0.isClosed) }
     if listed != listedDevices {
       let wasEmpty = listedDevices?.isEmpty ?? true
       listedDevices = listed
@@ -99,6 +100,7 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate, NSToolbarDelegate, NS
         let box = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggleDevice))
         box.identifier = NSUserInterfaceItemIdentifier(device.sn)
         box.setAccessibilityLabel("Show \(device.name)")
+        box.isEnabled = !device.isClosed
         // Dragging needs a mouse; VoiceOver gets the same as actions.
         box.setAccessibilityCustomActions([("Move up", -1), ("Move down", 1)].map { name, step in
           NSAccessibilityCustomAction(name: name) { [weak self] in
@@ -118,7 +120,9 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate, NSToolbarDelegate, NS
       // The inset above the first row counts as scrolled away otherwise.
       if wasEmpty { deviceList.scroll(NSPoint(x: 0, y: -Self.deviceListInset)) }
     }
-    for (device, box) in zip(devices, deviceBoxes) { box.state = model.isHidden(device) ? .off : .on }
+    for (device, box) in zip(devices, deviceBoxes) {
+      box.state = model.isHidden(device) || device.isClosed ? .off : .on
+    }
   }
 
   private func shift(sn: String, by step: Int) -> Bool {
@@ -139,7 +143,10 @@ final class SettingsWindow: NSObject, NSTextFieldDelegate, NSToolbarDelegate, NS
     let handle = Views.icon(NSImage(systemSymbolName: "line.3.horizontal", accessibilityDescription: nil) ?? NSImage(), side: 12)
     handle.contentTintColor = .tertiaryLabelColor
     let leading = NSStackView(views: [handle, name])
-    return row(leading, deviceBoxes[index], height: Self.deviceRowHeight)
+    guard device.isClosed else { return row(leading, deviceBoxes[index], height: Self.deviceRowHeight) }
+    name.textColor = .secondaryLabelColor
+    let note = Views.label(Self.closedNote, size: 11, color: .secondaryLabelColor)
+    return row(leading, NSStackView(views: [note, deviceBoxes[index]]), height: Self.deviceRowHeight)
   }
 
   func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {

@@ -172,8 +172,9 @@ import Testing
     #expect(StatusMenu.reading(for: device) == "77% · 2138 W in · 366 W out")
     station.batteryPercent = nil
     #expect(StatusMenu.reading(for: station) == "92 W out" && StatusMenu.problem(of: station) == "no data")
+    // It still has its outlets and its own charge, so it stays in the menu.
     device.isUnsupported = true
-    #expect(StatusMenu.problem(of: device) == "not available in API")
+    #expect(StatusMenu.problem(of: device) == nil && !device.isClosed)
     device.online = false
     #expect(StatusMenu.problem(of: device) == "offline")
   }
@@ -217,6 +218,32 @@ import Testing
       reopened.deviceBoxes[1].performClick(nil)
       #expect(names(next).count == 3 && next.menuBarLevel == 51)
     }
+  }
+
+  @Test func deviceClosedToTheAPIIsOnlyInSettings() async throws {
+    let api = MockAPI()
+    let model = account(api)
+    await model.refresh()
+    let form = form(model)
+    let texts = { Self.texts(in: form.deviceList) }
+    #expect(names(model).count == 3 && form.deviceBoxes[1].isEnabled && !texts().contains(SettingsWindow.closedNote))
+
+    await api.refuse("BK11MOCK1")
+    await model.refresh()
+    form.showDevices()
+    #expect(names(model) == ["STREAM 0", "STREAM 2"])
+    #expect(form.deviceBoxes.map(\.state) == [.on, .off, .on])
+    #expect(form.deviceBoxes.map(\.isEnabled) == [true, false, true])
+    #expect(texts().filter { $0 == SettingsWindow.closedNote }.count == 1)
+    // The choice of the user is kept for the day EcoFlow opens the device.
+    #expect(!model.isHidden(model.devices[1]))
+  }
+
+  private static func texts(in list: NSTableView) -> [String] {
+    func all(_ view: NSView) -> [String] {
+      (view as? NSTextField).map { [$0.stringValue] } ?? view.subviews.flatMap(all)
+    }
+    return (0..<list.numberOfRows).compactMap { list.view(atColumn: 0, row: $0, makeIfNecessary: true) }.flatMap(all)
   }
 
   @Test func onlyAChargingDeviceHasABoltInItsBattery() async throws {
@@ -300,7 +327,7 @@ import Testing
       let status = StatusMenu(model: model, versionTag: nil)
       status.rebuild()
       let notes = status.menu.items.compactMap { ($0.view as? MenuRowView)?.stack?.arrangedSubviews.first as? NSTextField }
-      #expect(notes.contains { $0.stringValue.hasPrefix("All devices are hidden") })
+      #expect(notes.contains { $0.stringValue.hasPrefix("No devices to show") })
     }
   }
 

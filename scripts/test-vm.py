@@ -265,7 +265,18 @@ def check_keys(vm, app):
   app.close_settings()
   app.open_menu()
   texts = app.texts()
-  expect("DEMO" not in texts and {"VM Ultra", "VM Pro", "VM Delta", "not available in API"} <= set(texts), f"menu: {texts}")
+  expect("DEMO" not in texts and {"VM Ultra", "VM Pro", "VM Delta"} <= set(texts), f"menu: {texts}")
+  if app.since((0, 0, 3)):
+    expect("VM Closed" not in texts, "a device closed to the API is in the menu")
+    app.settings()
+    app.tab("Devices")
+    vm.wait_for("the reason in Devices", lambda: any(
+      item.get("value") == "Not available in the EcoFlow API" for item in vm.elements(BUNDLE)))
+    vm.screenshot("closed-device")
+    expect(vm.element(BUNDLE, "AXCheckBox", "Show VM Closed")["enabled"] != "1", "its checkbox can be clicked")
+    app.close_settings()
+  else:
+    expect("not available in API" in texts, f"menu: {texts}")
   return f"keys typed and saved in the Keychain, {len(sent)} signed requests, 73% in the menu bar"
 
 

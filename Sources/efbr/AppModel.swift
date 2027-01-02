@@ -99,9 +99,9 @@ final class AppModel {
     var confirmingRefresh = Int.max
   }
 
-  /// The devices the user wants in the menu. The others are still read: one of them can be the
-  /// main device that knows the charge of a STREAM system.
-  var visibleDevices: [DeviceSnapshot] { devices.filter { !isHidden($0) } }
+  /// The devices the user wants in the menu, without those closed to the API, which only Settings lists.
+  /// The others are still read: one of them can be the main device that knows the charge of a STREAM system.
+  var visibleDevices: [DeviceSnapshot] { devices.filter { !isHidden($0) && !$0.isClosed } }
 
   func isHidden(_ device: DeviceSnapshot) -> Bool { hidden.contains(Self.fingerprint(device.sn)) }
 

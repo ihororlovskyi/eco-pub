@@ -13,6 +13,8 @@
 ### Changed
 
 1. The battery of a charging device has a bolt inside, as in macOS.
+2. A device that EcoFlow does not open to the API is no longer in the menu. **Settings…** -> **Devices** lists
+   it with the reason.
 
 ### Removed
 

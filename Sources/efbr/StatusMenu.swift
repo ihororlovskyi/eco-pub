@@ -65,7 +65,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
     let visible = model.visibleDevices
     if visible.isEmpty, !model.devices.isEmpty {
-      menu.addItem(noteItem("All devices are hidden. Choose them in Settings…"))
+      menu.addItem(noteItem("No devices to show. Choose them in Settings…"))
     }
     for (index, device) in visible.enumerated() {
       menu.addItem(deviceItem(device, hasDivider: index > 0))
@@ -216,7 +216,6 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
   static func problem(of device: DeviceSnapshot) -> String? {
     guard device.online else { return "offline" }
-    if device.isUnsupported { return "not available in API" }
     return device.readFailed || (device.kind == .powerStation && device.batteryPercent == nil) ? "no data" : nil
   }
 
