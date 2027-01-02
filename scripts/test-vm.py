@@ -722,7 +722,7 @@ def run(args, output, work):
   with shared.session(args.wait, output, facts) as (vm, report):
     app, known = EcoPub(vm), vmtest.App(vm)
     report.on_failure = app.evidence
-    vmtest.keep(vm, known, archive)
+    vmtest.keep(report, vm, known, archive)
     vmtest.previous(report, vm, known)
     report.check("guest", "macOS of the VM", lambda: check_guest(vm, facts))
     report.check("candidate-paths", "candidate: no paths of this Mac", lambda: check_paths(archive, work))
@@ -757,7 +757,7 @@ def run(args, output, work):
     report.check("uninstall", "candidate: uninstall with Homebrew", lambda: uninstall(vm, app), ["candidate-install"])
     report.check("installer", "candidate: install.sh from a clone",
                  lambda: check_installer(vm, app, source, commit, version, work), ["uninstall"])
-    report.check("candidate-again", "candidate: installed again", lambda: vmtest.put_back(vm, known, archive), ["previous"])
+    report.check("candidate-again", "candidate: installed again", lambda: vmtest.put_back(vm, known, archive), vmtest.ground())
     (output / "requests.log").write_text("".join(json.dumps(item) + "\n" for item in app.requests()))
   for name, (title, reason) in LIMITS.items():
     report.check(name, title, lambda: skip(reason))
