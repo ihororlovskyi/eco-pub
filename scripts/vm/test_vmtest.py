@@ -337,6 +337,7 @@ class KeepTest(unittest.TestCase):
       self.assertEqual(self.clone(vmtest.open_for_person, app, vm), 3)
       self.assertEqual(any("LoginItems" in str(call) for call in vm.run.call_args_list), page)
       self.assertEqual(self.order, ["install_candidate", "start_at_login", "for_person"])
+      app.serve.assert_called_once_with()
       app.new_build.assert_not_called()
       vm.destroy.assert_not_called()
 

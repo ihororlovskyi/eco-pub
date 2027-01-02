@@ -22,6 +22,7 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent / "vm"))
+from app import App  # noqa: E402
 from tartvm import GUEST_DIR, Failed, Refused, Report, Skipped, VM, check_host, fingerprint  # noqa: E402
 from vmtest import extract, start_at_login  # noqa: E402
 
@@ -29,8 +30,6 @@ ROOT = Path(__file__).resolve().parent.parent
 APP = "/Applications/EcoPub.app"
 BUNDLE = "com.ihororlovskyi.efbr"
 CASK = "ihororlovskyi/tap/eco-pub"
-# Both addresses the app knows, so that not even a mistake in the choice of the server reaches EcoFlow.
-SERVER, GLOBAL_SERVER = "api-e.ecoflow.com", "api.ecoflow.com"
 GATEKEEPER = "com.apple.coreservices.uiagent"
 KEYCHAIN = "com.apple.SecurityAgent"
 ESCAPE, W = 53, 13
@@ -44,7 +43,7 @@ LIMITS = {
   "vm-terminal": ("Run in Terminal for an available update", "the released version is the newest one here"),
   "vm-global-server": ("the global server", "its address leads to the made-up server too, but no check chooses it"),
 }
-REQUESTS = f"{GUEST_DIR}/requests.log"
+REQUESTS = App.REQUESTS
 # The made-up account of vm/fake-ecoflow.py.
 ACCESS, SECRET, CHARGE = "vm-access-key", "vm-secret-key", "EcoPub, lowest battery 73%"
 SERIALS, STATION = "VMTEST0000", "R331VMTEST000003"
@@ -578,30 +577,6 @@ def install_stable(vm):
   return "brew tap, trust, install --cask"
 
 
-def start_server(vm):
-  """The name of the EcoFlow server leads to a made-up one inside the guest, so nothing reaches EcoFlow."""
-  script = vm.put(ROOT / "scripts/vm/fake-ecoflow.py", "fake-ecoflow.py")
-  vm.run(f"""cd {GUEST_DIR} && umask 077 && o=/usr/bin/openssl &&
-$o req -x509 -newkey rsa:2048 -nodes -days 30 -keyout ca.key -out ca.pem -subj '/CN=EcoPub VM Test CA' \\
-  -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign &&
-$o req -newkey rsa:2048 -nodes -keyout server.key -out server.csr -subj /CN={SERVER} &&
-printf 'subjectAltName=DNS:{SERVER},DNS:{GLOBAL_SERVER}\\nextendedKeyUsage=serverAuth\\nbasicConstraints=CA:FALSE\\n' > server.ext &&
-$o x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 30 -extfile server.ext -out server.pem""")
-  try:
-    vm.run(f"sudo -n security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain {GUEST_DIR}/ca.pem", timeout=30)
-  except (Failed, subprocess.TimeoutExpired):
-    raise Skipped("macOS wants a password to trust the test certificate, and the script never types one")
-  arguments = ["/usr/bin/python3", script, f"{GUEST_DIR}/server.pem", f"{GUEST_DIR}/server.key", REQUESTS]
-  daemon = vm.write("daemon.plist", plistlib.dumps(
-    {"Label": "vm-test.fake-ecoflow", "ProgramArguments": arguments, "RunAtLoad": True, "KeepAlive": True}).decode())
-  target = "/Library/LaunchDaemons/vm-test.fake-ecoflow.plist"
-  vm.run(f"echo '127.0.0.1 {SERVER} {GLOBAL_SERVER}' | sudo -n tee -a /etc/hosts >/dev/null && sudo -n dscacheutil -flushcache && "
-         f"sudo -n install -o root -g wheel -m 644 {daemon} {target} && sudo -n launchctl bootstrap system {target}")
-  vm.wait_for("the made-up server answers", lambda: "signature is wrong" in vm.run(
-    f"curl -s https://{SERVER}/iot-open/sign/device/list", check=False).text)
-  return f"{SERVER} is a made-up server in the guest and refuses a wrong signature"
-
-
 def upgrade(vm, app, archive, version):
   """The real brew upgrade: only the version, the sum and the address of the cask point at the candidate."""
   path = vm.put(archive, f"EcoPub-v{version}.zip")
@@ -768,7 +743,7 @@ def run(args, output, work):
     report.vm, report.on_failure = vm, app.evidence
     report.check("guest", "macOS of the VM", lambda: check_guest(vm, facts))
     report.check("candidate-paths", "candidate: no paths of this Mac", lambda: check_paths(archive, work))
-    report.check("server", "made-up EcoFlow server", lambda: start_server(vm))
+    report.check("server", "made-up EcoFlow server", lambda: App(vm).serve())
     report.check("stable-install", "stable: install with Homebrew", lambda: install_stable(vm))
     report.check("stable-version", "stable: version and commit", lambda: check_version(vm, app, facts, "stable"), ["stable-install"])
     report.check("stable-signature", "stable: signature", lambda: check_signature(vm), ["stable-install"])

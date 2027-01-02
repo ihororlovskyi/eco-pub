@@ -7,7 +7,7 @@ every request like the real server and writes each request to LOG as one JSON li
 While a file LOG.fail exists every answer is HTTP 500.
 
 Port 8883 is the MQTT side: a listener with the password of the account gets what each STREAM battery reports, every
-two seconds. A file LOG.reports with JSON like {"BK11VMTEST000001": {"soc": 9}} changes these values.
+two seconds. A file LOG.changes with JSON like {"BK11VMTEST000001": {"soc": 9}} changes what both sides say.
 """
 import hashlib
 import hmac
@@ -46,6 +46,19 @@ STREAM_COMMAND = {"cmdId": 17, "cmdFunc": 254, "dirDest": 1, "dirSrc": 1, "dest"
 DELTA_COMMAND = {"moduleType": 5, "operateType": "acChgCfg"}
 RELAYS = {"cfgRelay2Onoff": "relay2Onoff", "cfgRelay3Onoff": "relay3Onoff"}
 LOCK = threading.Lock()
+CHANGES = {}
+
+
+def changed(sn):
+  """What the file with the changes says about a device. While it is being written, the last values stay."""
+  global CHANGES
+  try:
+    CHANGES = json.loads(Path(sys.argv[3] + ".changes").read_text())
+  except FileNotFoundError:
+    CHANGES = {}
+  except ValueError:
+    pass
+  return CHANGES.get(sn, {})
 
 
 def flatten(value, key=""):
@@ -112,7 +125,7 @@ class Handler(BaseHTTPRequestHandler):
       else:
         return {"code": "400", "message": "unknown command"}
       return {"code": "0", "message": "Success"}
-    return {"code": "0", "data": QUOTAS[sn]}
+    return {"code": "0", "data": {**QUOTAS[sn], **changed(sn)}}
 
   def do_GET(self):
     self.answer("GET")
@@ -171,15 +184,8 @@ class Listener(socketserver.BaseRequestHandler):
     self.request.sendall(head + body)
 
   def report(self):
-    try:
-      self.changed = json.loads(Path(sys.argv[3] + ".reports").read_text())
-    except FileNotFoundError:
-      self.changed = {}
-    except ValueError:
-      # The file is being written: the last values stay until the next report.
-      pass
     for sn in self.serials:
-      values = {**REPORTS[sn], **self.changed.get(sn, {})}
+      values = {**REPORTS[sn], **changed(sn)}
       self.send(0x30, text(f"/open/{LISTENER}/{sn}/quota".encode()) + json.dumps(values).encode())
 
   def answer(self, kind, body):
@@ -202,8 +208,7 @@ class Listener(socketserver.BaseRequestHandler):
     return self.allowed and kind != 14
 
   def handle(self):
-    self.buffer, self.serials, self.changed = b"", [], {}
-    self.allowed, self.next_report = False, time.monotonic() + 2
+    self.buffer, self.serials, self.allowed, self.next_report = b"", [], False, time.monotonic() + 2
     try:
       while all([self.answer(*packet) for packet in self.packets()]):
         if time.monotonic() >= self.next_report:

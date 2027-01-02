@@ -81,7 +81,7 @@ trusts. So the released app runs unchanged, with its own signing, Keychain and n
 EcoFlow. The keys, devices and serial numbers are made up. The server checks every signature and records every
 command. On port 8883 it is also the MQTT server that sends what each STREAM battery reports. It shows that EcoPub sends what the documentation says, not that a real device obeys.
 
-`run` needs no answers of EcoFlow, so there its addresses lead nowhere. No request of a test leaves the VM for EcoFlow.
+`open` has the same account. `run` needs no answers of EcoFlow, so there its addresses lead nowhere. No request of a test leaves the VM for EcoFlow.
 
 ## The Keychain without a password
 
@@ -110,8 +110,13 @@ exit code.
 3. Allow in the Keychain question, and candidates signed with the certificate (`bundle.sh --rc N`), which keep the
    keys after an update.
 4. Run in Terminal in the update window: the released version is never older than the latest release here.
-5. The messages about wall power and a low battery: macOS asks a person whether EcoPub may send them. In the window of
-   `open` choose Allow, then change what the batteries report, as `fake-ecoflow.py` says at its top.
+5. The messages about wall power and a low battery: macOS asks a person whether EcoPub may send them. `open` shows them:
+   when the menu has the made-up devices, choose Allow in the question of macOS, then write this in Terminal of the VM. Both
+   messages come within about a minute, and after `rm` of the file all is as before:
+
+   ```sh
+   echo '{"BK11VMTEST000001": {"gridConnectionSta": "PANEL_GRID_NOT_ONLINE", "gridConnectionPower": 0, "soc": 10}}' > /Users/Shared/vm-test/requests.log.changes
+   ```
 6. Smart plugs with a switch are only in the sample devices.
 7. Other macOS versions, dark and light menu bars side by side, several displays, sleep.
 8. SIP is off in the images of Cirrus Labs.
